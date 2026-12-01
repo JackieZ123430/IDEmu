@@ -1,0 +1,36 @@
+name: windows-smoke
+
+# Everything that can run without BMW firmware, QEMU or a GPU: unit tests, a code-only package build and the firmware-leak check.
+# The boot/screenshot checks need your own SWFL data and stay manual: docs/WINDOWS_SMOKE.md, docs/TESTING.md.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Build code-only package (no QEMU/glhost)
+        shell: pwsh
+        run: ./windows/Package.ps1 -NoBinaries
+      - name: Check the package for firmware-derived data
+        run: python tools/release/check_release_zip.py dist/IDEmu-windows-x64-nobin.zip
+      - name: Embedded Python can import the package
+        shell: pwsh
+        run: |
+          Expand-Archive dist/IDEmu-windows-x64-nobin.zip -DestinationPath dist/unz
+          Push-Location dist/unz
+          ./python/python.exe -c "import idemu, idemu.most, idemu.server; print('import ok')"
+          Pop-Location
