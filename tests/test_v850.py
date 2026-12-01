@@ -351,7 +351,7 @@ class V850Tests(unittest.TestCase):
         FakeCan.vals['gear_position'] = 3
         self.assertEqual(car.status_for(0x05, 0, 0x22c), b'\x00')
         self.assertIsNone(car.status_for(0x05, 0, 0x777))
-        self.assertEqual(car.status_for(0x05, 0, 0xc01), bytes((0, 0, 0xa0, 0, 0)))   # b2 = codigo de RDC ativo (CDevCarTpmStatusImpl)
+        self.assertEqual(car.status_for(0x05, 0, 0xc01), bytes((0, 0, 0xa0, 0x80, 0)))   # b3 = qualificador valido; b2 = codigo de RDC ativo (CDevCarTpmStatusImpl)
         self.assertIsNone(car.status_for(0xE0, 0, 0x200))        # evento: um payload aceito pelo HMI viraria uma mensagem CC falsa (derruba o HMI)
         self.assertIsNone(car.status_for(0xE0, 0, 0x303))
         self.assertEqual(car.status_for(0xD1, 2, 0xc10), bytes((0, 0, 0, 0x10)))   # chave no carro (bKeyInCar=1 no HMI)

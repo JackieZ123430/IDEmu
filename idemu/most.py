@@ -578,7 +578,7 @@ class MostCar(object):
                 return _st.pack('>HBBBB', k, k, k, k, k)
             if fkt == 0xc01:                       # CTyresStatus: u8 | u8<=15 | u8 | u8 | u8. CDevCarTpmStatusImpl so considera o RDC ativo se o 3o byte (b2) & 0xfc for um dos codigos
                                                    # 0x20/0x60/0x80/0xa0/0xa8/0xb0/0xb8/0xe0/0xe8 e o 4o (b3) != 0xff (senao o painel mostra "Controle da pressao dos pneus inoperante").
-                return bytes((0, 0, 0xa0, 0, 0))   # semantica de 0xa0 por hipotese (RDC ativo); o temporizador de 'sem dados' do TPM e neutralizado no guest (src/shim/hook.c)
+                return bytes((0, 0, 0xa0, 0x80, 0))   # semantica de 0xa0 por hipotese (RDC ativo); o temporizador de 'sem dados' do TPM e neutralizado no guest (src/shim/hook.c)
             if fkt == 0xc02:                       # CTyrePressure: 4 x u16 (FL, FR, RL, RR) em kPa (hipótese)
                 v = [max(0, min(0xFFFF, int(round(self._sig(n) * 100)))) for n in
                      ('tire_pressure_fl', 'tire_pressure_fr', 'tire_pressure_rl', 'tire_pressure_rr')]
