@@ -178,7 +178,7 @@ window.IDE = window.IDE || {};
     try { r = await fetch(url, init); } catch (e) {
       if (e && e.name === 'AbortError') throw e;
       markConn(false);
-      throw new ApiError(IDE.t('Sem conexão com o servidor do IDEmu.'), 0, true);
+      throw new ApiError(IDE.t('Sem conexão com o servidor do IDEMu Better.'), 0, true);
     }
     markConn(true);
     let data = null;

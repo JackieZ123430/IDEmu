@@ -62,7 +62,7 @@
     const c = document.getElementById('conn');
     c.classList.toggle('down', !up);
     document.getElementById('conn-text').textContent = IDE.t(up ? 'Conectado' : 'Reconectando…');
-    c.title = IDE.t(up ? 'Conectado ao servidor do IDEmu' : 'Sem resposta do servidor. Tentando reconectar automaticamente.');
+    c.title = IDE.t(up ? 'Conectado ao servidor do IDEMu Better' : 'Sem resposta do servidor. Tentando reconectar automaticamente.');
   });
 
   /* ------------------------------------------------------------------ tela: Ambientes */
@@ -229,7 +229,7 @@
   window.addEventListener('hashchange', route);
   (async function init() {
     try { await IDE.refreshState(); } catch (e) { /* mostra a UI mesmo assim; o laço reconecta */ }
-    IDE.setLang((IDE.state.settings && IDE.state.settings.ui_language) || 'en');
+    IDE.setLang((IDE.state.settings && IDE.state.settings.ui_language) || (/^zh(?:-|$)/i.test(navigator.language) ? 'zh' : 'en'));
     document.title = IDE.t(document.title);
     document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = IDE.t(el.textContent.trim()); });
     document.querySelectorAll('aside [data-ic]').forEach((el) => { el.innerHTML = IDE.icon(el.dataset.ic, 15); });
@@ -249,8 +249,10 @@
     document.getElementById('theme-btn').addEventListener('click', () => IDE.themePicker(false));
     route(); updateChrome();
     document.getElementById('tour-btn').addEventListener('click', () => IDE.tour());
-    if (!IDE.pref.get('onboarded', false)) IDE.onboarding();
-    else if (IDE.pref.get('tourPending', false)) { IDE.pref.set('tourPending', false); setTimeout(() => IDE.tour(), 300); }
+    if (currentName === 'ambientes') {
+      if (!IDE.pref.get('onboarded', false)) IDE.onboarding();
+      else if (IDE.pref.get('tourPending', false)) { IDE.pref.set('tourPending', false); setTimeout(() => IDE.tour(), 300); }
+    }
     IDE.loop(() => IDE.refreshState(), () => (document.hidden ? 4000 : (currentName === 'execucao' ? 2500 : 1500)));
   })();
 })(window.IDE);

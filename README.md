@@ -1,22 +1,13 @@
-# IDEmu: a BMW iDrive head-unit emulator for macOS and Windows
+# IDEMu Better
 
-IDEmu runs the **original head-unit software** of BMW iDrive systems (HMI, window system and services) inside QEMU virtual machines, with its own
-web interface, a virtual iDrive controller, virtual CAN bus and GPS, and a coding editor. It is a research and learning tool: you bring your own
-firmware packages, IDEmu builds the disk images locally.
+基于 IDEmu 的 BMW iDrive 车机模拟器。项目保留上游署名与 [PolyForm Noncommercial 1.0.0](LICENSE)，并沿用 [NOTICE](NOTICE) 中记录的第三方许可。
 
-> Português: [README.pt-BR.md](README.pt-BR.md) · License: [PolyForm Noncommercial 1.0.0](LICENSE) · See [NOTICE](NOTICE) for what is **not** in this repo.
+- 整合上游 PR [#25](https://github.com/herrbimmer/IDEmu/pull/25)、[#28](https://github.com/herrbimmer/IDEmu/pull/28)、[#29](https://github.com/herrbimmer/IDEmu/pull/29)。
+- 车机运行页直接显示原厂画面，支持原有触控、滚轮和键盘输入。
+- 方向键左右旋转，上下倾斜，Shift + 左右横向倾斜，Enter 或空格确认。M/B/O/C/R/T/N 对应 MENU/BACK/OPTION/MEDIA/MAP/COM/NAV。
+- 用有权使用的 PSdZData 在本机提供固件。源码包不含 BMW 固件或生成后的镜像。
 
-## Download
-
-<p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
-</p>
-
-All releases: [Releases](https://github.com/herrbimmer/IDEmu/releases). The packages hold the program and the QEMU/renderer binaries only. **No BMW firmware, images or data are included**: you bring your own packages (see [NOTICE](NOTICE)).
-
-* **Windows:** unzip, double-click `IDEmu.bat` (Python is bundled; you need a GPU driver with OpenGL, see [docs/WINDOWS.md](docs/WINDOWS.md)).
-* **macOS (Apple Silicon):** unzip, then once: `brew install glib pixman gnutls libpng libslirp zstd` and `xattr -dr com.apple.quarantine .`, then run `./IDEmu.command` (or `python3 -m idemu gui`).
+源码启动使用 `python -m idemu gui`。构建宿主依赖请参阅 [Windows 文档](docs/WINDOWS.md)。以下保留上游的平台和构建说明。
 
 ### Suggested minimum system requirements
 
@@ -52,9 +43,9 @@ You always need your own BMW firmware packages (PSdZData); none are included.
 |---|---|---|---|---|
 | **iDrive 6** (NBT Evo, 2016–2020) | OMAP5 board, QNX 6.5, ARM | **75% High** | Real HMI, touch, rotor and buttons, virtual CAN and GPS, cluster and HUD, connected phone, SSH, coding editor (1,333 parameters), V850 emulation, fast boot (~1 s) | Radio/media/audio, USB stick, some vehicle menu items |
 | **iDrive 5** (NBT / NBT Evo) | Same as iDrive 6 (same packages, `HMI_ID_VERSION=id5`) | **54% Medium** | Real HMI, touch, rotor, CAN, cluster and HUD, SSH, phone, coding editor | Maps, media, USB; the HMI crashes now and then in navigation menus; slow reaction to input |
-| **iDrive 8** (MGU22, BMW i7 G70) | Qualcomm SA8155 class, Linux 5.15, ARM64 (QEMU `virt` + HVF) | **58% Medium** | Real HMI at 2880×960, touch, rotor and buttons, phone screens, clock and temperature, coding editor (1,264 parameters), SSH (root shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), boot in ~25 s | CAN to the HMI, maps/GPS, media, USB stick |
-| **iDrive 7** (MGU, Linux x86-64) | Intel Apollo Lake class, Linux 4.14, x86-64 (QEMU TCG) | **42% Low** | **Center screen (HU) and rear-seat entertainment screen (RSE)**, touch, rotor and buttons, SSH (root shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), coding editor (1,288 parameters), first boot ~2 min then ~1 s from a snapshot | CAN to the HMI, GPS/maps, media, USB stick; many vehicle services are not faked yet |
-| **CIC** (High, "BMW L6") | SH7785 (SH-4A) board, QNX 6.3 | **29% Low** | Real HMI (Hauptmenü), rotor, push, tilt, MENU/BACK/OPTION/MEDIA/MAP keys, SSH (QNX shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), HMI in 12 languages (follows the environment's language) | Touch (the CIC has none), CAN to the HMI, maps (the virtual GPS receiver is detected and feeds the driver, but nothing shows without maps), coding editor, fast boot; NAV and COM keys do nothing; boot ~1 min |
+| **iDrive 8** (MGU22, BMW i7 G70) | Qualcomm SA8155 class, Linux 5.15, ARM64 (QEMU `virt` + HVF) | **58% Medium** | Real HMI at 2880×960, touch, rotor and buttons, phone screens, clock and temperature, coding editor (1,264 parameters), SSH (root shell), boot in ~25 s | CAN to the HMI, maps/GPS, media, USB stick |
+| **iDrive 7** (MGU, Linux x86-64) | Intel Apollo Lake class, Linux 4.14, x86-64 (QEMU TCG) | **42% Low** | **Center screen (HU) and rear-seat entertainment screen (RSE)**, touch, rotor and buttons, SSH (root shell), coding editor (1,288 parameters), first boot ~2 min then ~1 s from a snapshot | CAN to the HMI, GPS/maps, media, USB stick; many vehicle services are not faked yet |
+| **CIC** (High, "BMW L6") | SH7785 (SH-4A) board, QNX 6.3 | **29% Low** | Real HMI (Hauptmenü), rotor, push, tilt, MENU/BACK/OPTION/MEDIA/MAP keys, SSH (QNX shell), HMI in 12 languages (follows the environment's language) | Touch (the CIC has none), CAN to the HMI, maps (the virtual GPS receiver is detected and feeds the driver, but nothing shows without maps), coding editor, fast boot; NAV and COM keys do nothing; boot ~1 min |
 
 \* Functionality level as shown in the "New environment" assistant (average over 12 features). Maps and route guidance are not available on any
 system: the firmware packages do not carry map data and the navigation engine does not run.
@@ -89,7 +80,6 @@ New environment → iDrive version → car model → required files → paramete
   coding, vehicle services) kept outside the system images.
 * **Virtual controller**: rotor, push, tilt and buttons on screen and on the keyboard; mouse as touch screen.
 * **Virtual car**: CAN signals, scenarios, record/replay and a TCP server; GPS with NMEA/UBX output and GPX routes; cluster and HUD views (iDrive 5/6).
-* **Rear-view camera**: your computer's webcam is shown over the display when reverse is engaged on the virtual CAN bus, with parking guide lines (see [docs/CAMERA.md](docs/CAMERA.md)). Host-side overlay: the emulated HMI does not receive the video.
 * **Your own car from its VIN**: the type key (VIN characters 4–7) is decoded with the KIS database of your PSdZData into chassis, body, engine, model year,
   market and iDrive generation, and the new environment is set up to match. iDrive 5/6 head units can be **Navigation Professional**, **Business** or **EntryNav**.
 * **System files, unpacked**: one click extracts the SWFL/HAR packages (or the built image) into normal files you can browse in the app or open in Finder.

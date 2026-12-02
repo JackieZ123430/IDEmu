@@ -20,7 +20,8 @@ class LangFilesTest(unittest.TestCase):
         for code in CODES:
             d = load(code)
             self.assertGreater(len(d['dict']), 900, code)
-            self.assertEqual(len(d['rules']), 80, code)
+            self.assertGreaterEqual(len(d['rules']), 80, code)
+            self.assertEqual(len(dict(d['rules'])), len(d['rules']), code)
             for en, tr in list(d['dict'].items()) + d['rules']:
                 self.assertEqual(Counter(PH.findall(en)), Counter(PH.findall(tr)), (code, en))
 

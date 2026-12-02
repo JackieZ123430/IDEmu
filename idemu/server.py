@@ -112,10 +112,23 @@ class App:
             role = d.get('role') or 'hu'
             if role not in ('hu', 'rse'): raise ApiError('tela do iDrive 7 desconhecida (use hu ou rse)')
             rse = role == 'rse'
+            extra = {} if rse else dict(coding7.DEFAULT_HU)
+            capture = d.get('hu_coding_capture')
+            if capture is not None:
+                if rse: raise ApiError('A importação de codificação só está disponível para a tela central do iDrive 7.')
+                try:
+                    raw = coding7.parse_hu_capture(capture)
+                    schema = mgu7.hu_coding_schema(catalog.effective_psdz('mgu7'))
+                    extra = coding7.hu_capture_overrides(raw, schema)
+                except (ValueError, OSError, RuntimeError) as e:
+                    raise ApiError(str(e)) from e
+                # A leitura do SWFL pode levar alguns segundos. O ID é reservado ao salvar.
+                eid = self._free_id(slug(name), d.get('home'))
             env = {'id': eid, 'name': name, 'created': datetime.datetime.now().isoformat(timespec='seconds'), 'kind': 'mgu7', 'role': role, 'series': 'RSE' if rse else 'HU', 'chassis': 'RSE' if rse else 'HU', 'brand': 'bmw',
                    'model_name': d.get('model_name') or ('BMW RSE (banco traseiro)' if rse else 'BMW iDrive 7 (tela central)'), 'swfl': {},
                    'coding': {'language': 'en_GB', 'units': 'metric', 'country': 'GB', 'vin': dvin, 'display': '1920x1080' if rse else '1920x720', 'hmi_version': 'id7', 'navi': '',
-                              'extra': {} if rse else dict(coding7.DEFAULT_HU)}, 'net': {}}
+                              'extra': extra}, 'net': {}}
+            if capture is not None: env['coding']['hu_capture_imported'] = True
             return self._save_new(env, d.get('home'))
         if d.get('kind') == 'cic':
             if not catalog.packages_ok('cic'): raise ApiError('o CIC precisa dos pacotes swfl_000003a6 e swfl_00000417 (versão 008_090_002)')
@@ -554,7 +567,8 @@ class H(BaseHTTPRequestHandler):
         if m == 'POST': d = self._body()
         else: d = {}
         if path == 'state':
-            return {'settings': {'psdz_path': catalog.load_settings().get('psdz_path'), 'psdz_ok': catalog.psdz_ok(catalog.load_settings().get('psdz_path')), 'ui_language': catalog.load_settings().get('ui_language', 'en')}, 'envs': A.list_envs(),
+            settings = catalog.load_settings()
+            return {'settings': {'psdz_path': settings.get('psdz_path'), 'psdz_ok': catalog.psdz_ok(settings.get('psdz_path')), 'ui_language': settings.get('ui_language')}, 'envs': A.list_envs(),
                     'running': A.rt.id if A.rt and A.rt.state in ('booting', 'running') else None, 'version': VERSION}
         if path == 'settings' and m == 'POST' and 'ui_language' in d:
             if d['ui_language'] not in ('en', 'pt', 'es', 'fr', 'de', 'it', 'tr', 'ru', 'zh', 'ja'): raise ApiError('idioma inválido')
@@ -590,6 +604,7 @@ class H(BaseHTTPRequestHandler):
             root = os.path.abspath(os.path.expanduser(d.get('path') or ''))
             if os.path.isfile(root): root = os.path.dirname(root)
             if not os.path.isdir(root): raise ApiError('pasta inexistente', 404)
+            if kind == 'mgu22': return catalog.stage_mgu22_folder(root)
             req = catalog.required_packages(kind)
             r = catalog.scan_folder(root, [x['id'] for x in req])
             want = {x['id']: x['version'] for x in req}; n = 0

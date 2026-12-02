@@ -168,7 +168,7 @@ input[type=range]::-webkit-slider-thumb { background: #fff; border: 0; box-shado
 
 /* ---------------------------------------------------------------- execução */
 .run-bar { padding: 10px 16px; border-radius: 16px; } .rb-env .ico { color: var(--accent); }
-.display-card { border-radius: 20px; } .display-wrap { background: #000; }
+.display-wrap { background: #000; }
 .boot { border-color: var(--accent-ring); }
 .tabs-card { border-radius: 20px; }
 .tabbar { margin: 10px 10px 0; padding: 3px; gap: 2px; border: 0; background: var(--sunken); border-radius: 11px; overflow-x: auto; scrollbar-width: none; }
@@ -262,26 +262,6 @@ select.input option { background: #2a2a2d; }
 .page, .wz-body { animation-duration: var(--dur-spring); animation-timing-function: var(--ease-spring); }
 @media (prefers-reduced-motion: reduce) { .page, .wz-body { animation: none; } }
 
-/* ---------------------------------------------------------------- moldura da tela BMW e controlador iDrive realistas */
-.bmw-bezel { position: relative; margin: 6px 0 16px; border-radius: 18px; overflow: hidden; background: #0b0c0e; box-shadow: 0 14px 34px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .06); }
-.bezel-photo { display: block; width: 100%; height: auto; aspect-ratio: 1820 / 640; user-select: none; pointer-events: none; }
-.bezel-hole { position: absolute; left: 15.4%; top: 19.7%; width: 69.3%; height: 72.8%; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 2px; box-shadow: 0 0 0 2px #000, inset 0 0 18px rgba(0, 0, 0, .9); }
-.bezel-hole { container-type: size; }
-.bezel-hole .display-wrap { border-radius: 0; aspect-ratio: var(--ar, 2.6667); height: auto; width: min(100cqw, calc(100cqh * var(--ar, 2.6667))); max-width: 100%; }     /* cabe no vão sem esticar a imagem */
-.bezel-hole .glare { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(112deg, rgba(255, 255, 255, .09) 0%, rgba(255, 255, 255, .025) 30%, rgba(255, 255, 255, 0) 31%), radial-gradient(120% 90% at 12% 0%, rgba(255, 255, 255, .06), transparent 55%); }
-.display-card { overflow: visible; }
-.display-card > .card-title { border-radius: 20px 20px 0 0; }
-.ctrl-body { gap: 22px; } .rotor-host { width: 270px; }
-.rotor-svg { filter: drop-shadow(0 12px 22px rgba(0, 0, 0, .55)); }
-.rotor-svg .ring-hit:hover { stroke: none; }
-.rotor-svg .wp { fill: transparent; stroke: none; } .rotor-svg .wa { fill: none; stroke: #c9ccd2; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
-.rotor-svg .wedge:hover .wp { fill: rgba(255, 255, 255, .07); } .rotor-svg .wedge:hover .wa { fill: none; stroke: #fff; } .rotor-svg .wedge.on .wp { fill: rgba(47, 140, 255, .38); } .rotor-svg .wedge.on .wa { fill: none; stroke: #fff; }
-.rotor-svg .press { cursor: pointer; } .rotor-svg .press:hover circle { fill: rgba(255, 255, 255, .05); stroke: none; } .rotor-svg .press.on circle { fill: rgba(47, 140, 255, .4); stroke: none; }
-.rotor-svg .hw { cursor: pointer; } .rotor-svg .hw .hwb { stroke: #3a3d44; stroke-width: 1; transition: fill .08s; } .rotor-svg .hw:hover .hwb { stroke: #6b707a; }
-.rotor-svg .hw.active .hwb { fill: #1c69d4; stroke: #8fb8ff; } .rotor-svg .hw.active text { fill: #fff; }
-.ctrl-side { align-self: center; }
-@media (max-width: 1240px) { .rotor-host { width: 240px; } }
-
 /* nível de funcionalidade nos cartões de versão e pasta da VM (assistente Novo ambiente) */
 .gen-grid { grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); } .gen { align-self: stretch; }
 .glv { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); } .glv-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
@@ -292,25 +272,6 @@ select.input option { background: #2a2a2d; }
 .vmhome { margin-top: 22px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel3); display: flex; flex-direction: column; gap: 10px; } .vmhome h3 { margin: 0; font-size: 16px; }
 .vmhome-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .vmhome-path { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); } .vmhome-path code { overflow-wrap: anywhere; font-size: 12.5px; }
 .vmhome-free { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); } .vmhome-free.low { color: var(--warn); } .vmhome-free.bad { color: var(--err, #ff6b5e); font-weight: 600; }
-
-.bmw-bezel[data-k=id8] .bezel-photo { aspect-ratio: 2000 / 1100; }
-.bmw-bezel[data-k=id8] .bezel-hole { left: 15%; top: 8.2%; width: 76.3%; height: 47.3%; }
-.bmw-bezel[data-k=id7] .bezel-photo { aspect-ratio: 1580 / 680; }
-.bmw-bezel[data-k=id7] .bezel-hole { left: 11.71%; top: 14.56%; width: 76.14%; height: 66.18%; border-radius: 3px; }
-.bmw-bezel[data-k=rse] .bezel-photo { aspect-ratio: 880 / 560; }
-.bmw-bezel[data-k=rse] .bezel-hole { left: 17.5%; top: 19.6%; width: 64.5%; height: 64.3%; }
-.bmw-bezel[data-k=rse] { max-width: 520px; margin-left: auto; margin-right: auto; }
-.bmw-bezel[data-k=cic] .bezel-photo { aspect-ratio: 990 / 335; }
-.bmw-bezel[data-k=cic] .bezel-hole { left: 19.29%; top: 24.48%; width: 61.21%; height: 67.76%; }
-/* "Só a tela": sem a foto da central, a imagem ocupa a largura do cartão na proporção real do display */
-.disp-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.frame-seg { display: inline-grid; grid-template-columns: auto auto; gap: 2px; padding: 2px; }
-.frame-seg .segb { height: 24px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
-.bmw-bezel.plain { margin: 0; border-radius: 0 0 20px 20px; box-shadow: none; background: #000; max-width: none; }
-.bmw-bezel.plain .bezel-photo, .bmw-bezel.plain .glare { display: none; }
-.bmw-bezel.plain .bezel-hole { position: static; width: auto; height: auto; container-type: normal; border-radius: 0; box-shadow: none; }
-.bmw-bezel.plain .bezel-hole .display-wrap { width: 100%; max-height: 78vh; max-width: calc(78vh * var(--ar, 2.6667)); margin: 0 auto; }
-@media (max-width: 700px) { .disp-meta > .muted { display: none; } }
 
 /* ---------------------------------------------------------------- VIN, tipo de head unit e arquivos do sistema (envtools.js) */
 .vin-sec h3 { display: flex; align-items: center; gap: 6px; }
@@ -334,3 +295,5 @@ button.sf-row { cursor: pointer; } .sf-row:hover { background: var(--hover); } .
 .sf-preview { max-height: 36vh; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .sf-img { max-width: 100%; display: block; margin: 0 auto; background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 @media (max-width: 640px) { .sf-row { grid-template-columns: 20px minmax(0, 1fr) 70px; } .sf-act { grid-column: 2 / -1; justify-content: flex-start; } }
+.app:has(.run-page) { grid-template-columns: minmax(0, 1fr); }
+.app:has(.run-page) > .sidebar { display: none; }
