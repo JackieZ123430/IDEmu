@@ -1,9 +1,9 @@
-"""iDrive 8 (MGU22): monta a imagem a partir da PSdZData e roda QEMU `virt` + mguhost. Detalhes em docs/OUTRAS_GERACOES.md.
+"""MGU22 (MGU22): monta a imagem a partir da PSdZData e roda QEMU `virt` + mguhost. Detalhes em docs/OUTRAS_GERACOES.md.
 
 Windows nativo (ipc.IS_WIN): a RAM do guest é uma seção nomeada (mmap com tagname) aberta pelo QEMU (memory-backend-winshm, src/qemu/hostmem-winshm.c) e pelo
 mguhost.exe; o console do guest é um chardev TCP em 127.0.0.1 (no lugar do FIFO no stdin do QEMU); a entrada vai ao mguhost por UDP em 127.0.0.1; o guest aarch64
 roda em WHPX (só Windows on ARM) ou em TCG (emulação pura, bem mais lenta que o HVF do Mac)."""
-try: import _posixshmem            # iDrive 8 (macOS): memória compartilhada POSIX; não existe no Windows
+try: import _posixshmem            # MGU22 (macOS): memória compartilhada POSIX; não existe no Windows
 except ImportError: _posixshmem = None
 import glob, json, mmap, os, platform, re, shutil, struct, subprocess, sys, tempfile, threading, time, uuid
 from . import runtime, coding8, ipc, hostos
@@ -28,7 +28,7 @@ def image_ready():
     return os.path.isfile(OUT + '/base.cpio') and os.path.isfile(OUT + '/Image') and all(os.path.isfile(f'{OUT}/guest/{f}') for f in GUEST_FILES)
 
 def build(psdz=None, log=print, progress=lambda p, s: None):
-    """Monta mgu22/ com tools/mgu/build_image.py. A imagem é compartilhada por todos os ambientes iDrive 8."""
+    """Monta mgu22/ com tools/mgu/build_image.py. A imagem é compartilhada por todos os ambientes MGU22."""
     cmd = [sys.executable, '-u', TOOLS + '/build_image.py'] + ([psdz] if psdz else [])
     kw = {}
     if IS_WIN:       # o filho escreve em UTF-8 (acentos do log) e não abre janela de console
@@ -39,7 +39,7 @@ def build(psdz=None, log=print, progress=lambda p, s: None):
         line = line.rstrip(); log(line); tail = (tail + [line])[-5:]
         for key, pct, step in BUILD_STEPS:
             if line.startswith(key): progress(pct, step)
-    if p.wait() != 0: raise RuntimeError('falha ao montar a imagem do iDrive 8: ' + ' / '.join(tail)[-300:])
+    if p.wait() != 0: raise RuntimeError('falha ao montar a imagem do MGU22: ' + ' / '.join(tail)[-300:])
 
 def _pe_machine(path):
     """Campo Machine do cabeçalho PE de uma DLL/EXE do Windows (0x8664 = x86-64, 0xAA64 = ARM64); None se não for PE."""
@@ -146,7 +146,7 @@ def _windows_ram(name, directory):
     size = MB << 20
     free = shutil.disk_usage(directory).free
     if free < size:
-        raise OSError('o iDrive 8 precisa de %s GiB livres para a RAM temporária em %s' % (MB >> 10, directory))
+        raise OSError('o MGU22 precisa de %s GiB livres para a RAM temporária em %s' % (MB >> 10, directory))
     mark_sparse = ctypes.WinDLL('kernel32', use_last_error=True).DeviceIoControl
     mark_sparse.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
                             wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID)
@@ -183,7 +183,7 @@ def _prepare_ram(dtb_out, coding_tab=None):
         try:
             m, storage = _windows_ram(name, os.path.dirname(dtb_out))
         except OSError as e:
-            raise RuntimeError('não consegui mapear a RAM temporária do iDrive 8: %s' % e) from e
+            raise RuntimeError('não consegui mapear a RAM temporária do MGU22: %s' % e) from e
     else:
         try: _posixshmem.shm_unlink(SHM)
         except OSError: pass
@@ -230,7 +230,7 @@ class MguRuntime(runtime.Runtime):
         self._ram = None; self._ram_backing = None; self._ser = None; self._ser_lock = threading.Lock()
         self._render_dir = None
     def start(self, cold=False):
-        if not image_ready(): raise RuntimeError('imagem do iDrive 8 não montada')
+        if not image_ready(): raise RuntimeError('imagem do MGU22 não montada')
         for d in (self.run, self.logd): os.makedirs(d, exist_ok=True)
         if IS_WIN:
             # Um leitor do servidor anterior pode manter o frame.rgb mapeado depois da parada.
@@ -309,7 +309,7 @@ class MguRuntime(runtime.Runtime):
             angle = find_angle()
             dtb = os.path.join(self.run, 'boot.dtb')
             try: tab = coding8.build_tab(self.env)       # codificação alterada pelo usuário (None = a de fábrica)
-            except Exception as e: tab = None; print('codificação do iDrive 8:', e)
+            except Exception as e: tab = None; print('codificação do MGU22:', e)
             self.coding_rows = len(tab.splitlines()) if tab else 0
             host = mguhost_path(); qargs, accel = accel_args()      # antes de gastar GBs de RAM: falta de mguhost.exe / QEMU aparece logo
             if IS_WIN and not os.path.isfile(QEMU): raise RuntimeError('qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 MINGW64')
@@ -359,13 +359,13 @@ class MguRuntime(runtime.Runtime):
             while not self.stop_ev.is_set():
                 if self.q.poll() is not None: raise RuntimeError('o QEMU terminou (%s); veja logs/%s' % (self.q.returncode, 'qemu.log' if IS_WIN else 'console.log'))
                 if self.gl.poll() is not None: raise RuntimeError('o renderizador terminou (%s); veja logs/renderer.log' % self.gl.returncode)
-                if self._console_panic: raise RuntimeError('o kernel do iDrive 8 parou; veja logs/console.log')
+                if self._console_panic: raise RuntimeError('o kernel do MGU22 parou; veja logs/console.log')
                 if not unlinked and self.frame_seq() >= 1:
                     unlinked = True
                     self._ram_release()
                 if self.state == 'booting':
                     el = time.time() - self.t0
-                    self.pct = min(95, 15 + int(el * (0.12 if slow else 1.6))); self.step = 'Iniciando o HMI do iDrive 8' + (' (emulação TCG: pode levar vários minutos)' if slow else '')
+                    self.pct = min(95, 15 + int(el * (0.12 if slow else 1.6))); self.step = 'Iniciando o HMI do MGU22' + (' (emulação TCG: pode levar vários minutos)' if slow else '')
                     if self.frame_seq() >= 2:
                         self._mark('running'); self.state = 'running'; self.pct = 100; self.step = ''
                         self._start_ssh()
@@ -411,7 +411,7 @@ class MguRuntime(runtime.Runtime):
             if self._sock is None:
                 self._sock = ipc.dgram_socket()       # macOS/Linux: AF_UNIX DGRAM; Windows: UDP em 127.0.0.1
             try: ipc.dgram_send(self._sock, ipc.addr(self.run, 'input.sock'), line.encode())
-            except OSError as e: print('iDrive 8: entrada não entregue (%s)' % e)   # mguhost reiniciando ou fila cheia: não derruba a VM em execução
+            except OSError as e: print('MGU22: entrada não entregue (%s)' % e)   # mguhost reiniciando ou fila cheia: não derruba a VM em execução
     def key(self, code, val): self.send_cmd('k %d %d 0 1' % (code, 1 if val else 0))
     def rotor(self, delta):
         if delta: self.send_cmd('r %d' % delta)

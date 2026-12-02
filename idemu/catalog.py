@@ -18,7 +18,7 @@ def save_settings(d):
         with open(tmp, 'w') as f: json.dump(s, f, indent=1)
         os.replace(tmp, SETTINGS)
 
-# Séries com NBT Evo (iDrive 5/6) e os chassis de cada uma, conferidos na base KIS da PSdZData (kiswb/<série>/KIS.data, campo EBR dos tipos de veículo).
+# Séries com NBT Evo (NBT Evo) e os chassis de cada uma, conferidos na base KIS da PSdZData (kiswb/<série>/KIS.data, campo EBR dos tipos de veículo).
 SERIES_INFO = {
     'F001': ('Série 7 (F01/F02/F03) e Rolls-Royce Ghost', ['F01', 'F02', 'F03', 'RR04'], 'bmw'),
     'F010': ('Série 5/6 (F06/F07/F10/F11/F12/F13/F18)', ['F06', 'F07', 'F10', 'F11', 'F12', 'F13', 'F18'], 'bmw'),
@@ -67,7 +67,7 @@ LANGS = [('pt_BR', 'Português (Brasil)'), ('pt_PT', 'Português (Portugal)'), (
          ('pl_PL', 'Polski'), ('ru_RU', 'Русский'), ('tr_TR', 'Türkçe'), ('ja_JP', '日本語'), ('ko_KR', '한국어'), ('zh_CN', '中文(简体)')]
 COUNTRIES = [('BR', 'Brasil'), ('PT', 'Portugal'), ('DE', 'Alemanha'), ('GB', 'Reino Unido'), ('US', 'Estados Unidos'), ('ES', 'Espanha'),
              ('FR', 'França'), ('IT', 'Itália'), ('JP', 'Japão'), ('CN', 'China'), ('KR', 'Coreia do Sul')]
-DISPLAYS = [('10_25_1440x540', '10,25" 1440x540 (padrão iDrive 6)'), ('8_8_1280x480', '8,8" 1280x480'), ('6_5_800x480', '6,5" 800x480')]
+DISPLAYS = [('10_25_1440x540', '10,25" 1440x540 (padrão NBT Evo)'), ('8_8_1280x480', '8,8" 1280x480'), ('6_5_800x480', '6,5" 800x480')]
 
 def psdz_ok(path):
     return bool(path) and os.path.isdir(os.path.join(path, 'swe', 'swfl')) and os.path.isdir(os.path.join(path, 'mainseries'))
@@ -98,7 +98,7 @@ LEVEL_NOTES = {
             'media': ('none', 'Sem rádio nem fonte de áudio'), 'usb': ('none', 'Sem controlador USB virtual'),
             'phone': ('full', 'Tela, toque, botões e GPS pelo celular (Wi-Fi); com PHONE_TYPE=internal_phone na codificação o HMI mostra Telefone, Bluetooth e Dispositivos móveis, mas nenhum celular pareia (sem rádio Bluetooth nem USB)')},
     'id5': {'touch': ('half', 'A tela leva vários segundos para refletir cada toque'), 'rotor': ('half', 'A tela leva vários segundos para refletir cada entrada'),
-            'can': ('half', 'Mesma ponte do iDrive 6, menos testada'), 'map': ('none', 'O HMI cai nos menus de navegação; mapa não verificado'),
+            'can': ('half', 'Mesma ponte do NBT Evo, menos testada'), 'map': ('none', 'O HMI cai nos menus de navegação; mapa não verificado'),
             'cluster': ('half', 'Painel virtual pelo CAN e pelo GPS; o HMI não manda conteúdo a ele'), 'media': ('none', 'Sem rádio nem fonte de áudio'),
             'usb': ('none', 'Sem controlador USB virtual'), 'stable': ('half', 'O HMI cai de vez em quando')},
     'id7': {'screen': ('half', 'Tela central e do banco traseiro (uma por ambiente); sem mapa, mídia nem dados do carro'), 'rotor': ('half', 'Rotor, setas, MENU, BACK, OPTION, MEDIA e COM funcionam; MAP e NAV não'),
@@ -123,11 +123,11 @@ def level_of(gen_id):
     return {'pct': pct, 'name': 'Alto' if pct >= 70 else 'Médio' if pct >= 45 else 'Baixo' if pct >= 25 else 'Mínimo', 'features': feats}
 
 GENERATIONS = [
-    {'id': 'id6', 'name': 'iDrive 6', 'sub': 'NBT Evo · 2016–2020 · QNX 6.5', 'hmi_version': 'id6_light', 'supported': True},
-    {'id': 'id5', 'name': 'iDrive 5', 'sub': 'NBT / NBT Evo · usa os mesmos arquivos do iDrive 6', 'hmi_version': 'id5', 'supported': True},
     {'id': 'id4', 'name': 'CIC', 'sub': 'CIC High · Harman "BMW L6" · SH-4A + QNX 6.3 · lê os pacotes 3a6 e 417 da PSdZData', 'hmi_version': 'id4', 'supported': True, 'direct': 'cic'},
-    {'id': 'id7', 'name': 'iDrive 7', 'sub': 'MGU · Linux x86 · tela central ou do banco traseiro (RSE) · lê os arquivos direto da PSdZData', 'hmi_version': 'id7', 'supported': True, 'direct': 'mgu7'},
-    {'id': 'id8', 'name': 'iDrive 8', 'sub': 'MGU22 · Linux ARM64 · BMW i7 G70 · lê os arquivos direto da PSdZData', 'hmi_version': 'id8', 'supported': True, 'direct': 'mgu22'},
+    {'id': 'id6', 'name': 'NBT Evo', 'sub': 'NBT Evo · 2016–2020 · QNX 6.5', 'hmi_version': 'id6_light', 'supported': True},
+    {'id': 'id5', 'name': 'NBT Evo', 'sub': 'NBT / NBT Evo · usa os mesmos arquivos do NBT Evo', 'hmi_version': 'id5', 'supported': True},
+    {'id': 'id7', 'name': 'MGU18', 'sub': 'MGU · Linux x86 · tela central ou do banco traseiro (RSE) · lê os arquivos direto da PSdZData', 'hmi_version': 'id7', 'supported': True, 'direct': 'mgu7'},
+    {'id': 'id8', 'name': 'MGU22', 'sub': 'MGU22 · Linux ARM64 · BMW i7 G70 · lê os arquivos direto da PSdZData', 'hmi_version': 'id8', 'supported': True, 'direct': 'mgu22'},
 ]
 for _g in GENERATIONS: _g['level'] = level_of(_g['id'])
 
@@ -182,7 +182,7 @@ def build_catalog(psdz):
     ok = psdz_ok(psdz)
     cat = {'psdz_ok': ok, 'series': [], 'roles': [], 'by_series': {}, 'languages': [{'code': c, 'name': n} for c, n in LANGS],
            'countries': [{'code': c, 'name': n} for c, n in COUNTRIES], 'displays': [{'code': c, 'name': n} for c, n in DISPLAYS],
-           'hmi_versions': [{'code': c, 'name': n} for c, n in (('id6_light', 'iDrive 6 (tiles)'), ('id6', 'iDrive 6 completo'), ('id5', 'iDrive 5'))],
+           'hmi_versions': [{'code': c, 'name': n} for c, n in (('id6_light', 'NBT Evo (tiles)'), ('id6', 'NBT Evo completo'), ('id5', 'NBT Evo (classic)'))],
            'navi': [{'code': c, 'name': NAVI_NAMES.get(c, c)} for c in codegen.enum_values('NAVI_VARIANTE')], 'generations': GENERATIONS, 'hu_variants': HU_VARIANTS}
     baureihe = set(codegen.enum_values('BAUREIHE'))
     sids = series_available(psdz) if ok else sorted(SERIES_INFO)      # sem a pasta psdzdata, o catálogo vem da lista interna
@@ -201,7 +201,7 @@ def build_catalog(psdz):
     return cat
 
 
-# ---------------------------------------------------------------- pacotes SWFL exigidos por geração (CIC, iDrive 7 e 8)
+# ---------------------------------------------------------------- pacotes SWFL exigidos por geração (CIC, MGU18 e MGU22)
 # O usuário pode apontar a PSdZData inteira, escolher os arquivos um a um ou mandar o app procurar numa pasta.
 # Os arquivos escolhidos ficam em packages/swe (o estágio), no mesmo formato da PSdZData.
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -218,17 +218,17 @@ def required_packages(kind, version=MGU22_VER):
         lab = {'000003a6': ('Sistema do CIC (aplicativos e HMI)', 'os'), '00000417': ('Dados do CIC (mapas, vozes e recursos)', 'data')}
         return [{'id': i, 'version': cic.VERSION, 'label': lab[i][0], 'role': lab[i][1], 'help': 'Pacote do CIC'} for i in cic.PKGS]
     if kind == 'mgu7':
-        out = [{'id': '0000' + i, 'version': mgu7.APP_VER, 'label': 'Aplicativo %s' % i.upper(), 'role': 'app', 'help': 'Sistema e aplicativos do iDrive 7'} for i in mgu7.APP_IDS]
-        out += [{'id': '0000' + i, 'version': mgu7.APP_VER, 'label': 'Dados %s' % i.upper(), 'role': 'data', 'help': 'Dados e recursos do iDrive 7'} for i in mgu7.DATA_IDS]
-        out.append({'id': mgu7.KERNEL_PKG, 'version': mgu7.KERNEL_VER, 'label': 'Kernel do Linux', 'role': 'kernel', 'help': 'Núcleo do sistema do iDrive 7'})
+        out = [{'id': '0000' + i, 'version': mgu7.APP_VER, 'label': 'Aplicativo %s' % i.upper(), 'role': 'app', 'help': 'Sistema e aplicativos do MGU18'} for i in mgu7.APP_IDS]
+        out += [{'id': '0000' + i, 'version': mgu7.APP_VER, 'label': 'Dados %s' % i.upper(), 'role': 'data', 'help': 'Dados e recursos do MGU18'} for i in mgu7.DATA_IDS]
+        out.append({'id': mgu7.KERNEL_PKG, 'version': mgu7.KERNEL_VER, 'label': 'Kernel do Linux', 'role': 'kernel', 'help': 'Núcleo do sistema do MGU18'})
         return out
     if kind == 'mgu22':
         return [
             dict(id=ident, prefix=prefix, version=version, label=label, role=role, help=help_text)
             for ident, prefix, label, role, help_text in (
-                ('00009ff7', 'swfl', 'Kernel e sistema base', 'kernel', 'Imagem de boot e raiz do iDrive 8'),
-                ('00009fc6', 'swfl', 'HMI (IVI)', 'hmi', 'Interface do iDrive 8 e tabela de codificação'),
-                ('00009ff9', 'swfl', 'Extras (EXT)', 'data', 'Dados adicionais do iDrive 8'),
+                ('00009ff7', 'swfl', 'Kernel e sistema base', 'kernel', 'Imagem de boot e raiz do MGU22'),
+                ('00009fc6', 'swfl', 'HMI (IVI)', 'hmi', 'Interface do MGU22 e tabela de codificação'),
+                ('00009ff9', 'swfl', 'Extras (EXT)', 'data', 'Dados adicionais do MGU22'),
                 ('0000a6b1', 'swfk', 'Dados da marca BMW', 'data', 'Recursos da marca BMW'),
                 ('0000a6b0', 'swfk', 'Dados compartilhados BMW', 'data', 'Recursos compartilhados BMW'),
                 ('0000a6a6', 'swfk', 'Dados do veículo G70BEV', 'data', 'Recursos do BMW i7 G70'),

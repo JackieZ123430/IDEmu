@@ -87,7 +87,7 @@
     };
     dispWrap.addEventListener('pointerup', touchEnd); dispWrap.addEventListener('pointercancel', touchEnd);
     let lastMove = 0;
-    dispWrap.addEventListener('pointermove', (e) => {       // arrastar: iDrive 5, 6 e 8
+    dispWrap.addEventListener('pointermove', (e) => {       // arrastar: NBT Evo e MGU22
       if (!touch) return;
       const now = performance.now(); if (now - lastMove < 40) return; lastMove = now;
       const p = dispCoords(e); send('/api/input/click', { x: p.x, y: p.y, down: true, move: true });
@@ -151,10 +151,10 @@
         dispWrap.dataset.disp = String(s.disp); dispWrap.style.setProperty('--ar', String(s.disp[0] / s.disp[1]));
         dispSize.textContent = IDE.t('{w} × {h} · clique na tela para tocar', { w: s.disp[0], h: s.disp[1] });
       }
-      const mgu = !!s.kind;     // iDrive 8: sem CAN, GPS, mapa, SSH, V850 nem editor de codificação por enquanto
+      const mgu = !!s.kind;     // MGU22: sem CAN, GPS, mapa, SSH, V850 nem editor de codificação por enquanto
       codingLink.style.display = s.kind === 'cic' ? 'none' : '';
-      if (s.kind === 'cic' && img.width) dispSize.textContent = IDE.t('{w} × {h} · sem tela de toque (use o teclado)', { w: img.width, h: img.height });      // o iDrive 7 tem o editor de codificação
-      bootNote.textContent = IDE.t(s.kind === 'cic' ? 'O boot do CIC leva cerca de 1 minuto (emulação SH-4 sem aceleração).' : s.kind === 'mgu7' ? 'O primeiro boot do iDrive 7 leva cerca de 2 minutos (emulação x86 sem aceleração); os seguintes, cerca de 1 segundo.' : mgu ? 'O boot do iDrive 8 leva cerca de 1 minuto.' : 'O primeiro boot leva cerca de 45 segundos; os seguintes, cerca de 1 segundo.') + ' ';
+      if (s.kind === 'cic' && img.width) dispSize.textContent = IDE.t('{w} × {h} · sem tela de toque (use o teclado)', { w: img.width, h: img.height });      // o MGU18 tem o editor de codificação
+      bootNote.textContent = IDE.t(s.kind === 'cic' ? 'O boot do CIC leva cerca de 1 minuto (emulação SH-4 sem aceleração).' : s.kind === 'mgu7' ? 'O primeiro boot do MGU18 leva cerca de 2 minutos (emulação x86 sem aceleração); os seguintes, cerca de 1 segundo.' : mgu ? 'O boot do MGU22 leva cerca de 1 minuto.' : 'O primeiro boot leva cerca de 45 segundos; os seguintes, cerca de 1 segundo.') + ' ';
       const env = s.env ? IDE.envById(s.env) : null;
       const envSig = env ? env.id + '|' + env.name + '|' + env.chassis : String(s.env);
       if (barEnv.dataset.sig !== envSig) {           // o status chega 4 vezes por segundo no boot: só refaz o cabeçalho quando o ambiente muda

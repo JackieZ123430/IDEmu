@@ -2,7 +2,7 @@
 /* IDEmu – ferramentas do ambiente: decodificador de VIN (assistente e ambientes prontos) e navegador dos arquivos do sistema do iDrive. */
 (function (IDE) {
   const { h, ic, api, post, toast, toastErr } = IDE;
-  const GEN_NAME = { id4: 'CIC', id5: 'iDrive 5', id6: 'iDrive 6', id7: 'iDrive 7', id8: 'iDrive 8' };
+  const GEN_NAME = { id4: 'CIC', id5: 'NBT Evo', id6: 'NBT Evo', id7: 'MGU18', id8: 'MGU22' };
   IDE.genName = (g) => GEN_NAME[g] || '–';
 
   /* ------------------------------------------------------------------ VIN */
@@ -63,7 +63,7 @@
     return el;
   };
 
-  /** Diálogo "Carro pelo VIN" de um ambiente pronto: decodifica e aplica (chassi, ano, HMI, mercado; tipo de head unit no iDrive 5/6). */
+  /** Diálogo "Carro pelo VIN" de um ambiente pronto: decodifica e aplica (chassi, ano, HMI, mercado; tipo de head unit no NBT Evo). */
   IDE.vinDialog = function (env) {
     const nbt = !env.kind;
     let variant = (env.coding || {}).hu_variant || 'professional';
@@ -91,7 +91,7 @@
     return m;
   };
 
-  /** Escolha do tipo de head unit (iDrive 5/6). get() -> id atual; set(id) ao clicar. */
+  /** Escolha do tipo de head unit (NBT Evo). get() -> id atual; set(id) ao clicar. */
   IDE.huVariantPicker = function (get, set) {
     const wrap = h('div', { class: 'hu-grid', role: 'radiogroup', 'aria-label': 'Tipo de head unit' });
     function draw() {

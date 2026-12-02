@@ -1,12 +1,12 @@
 'use strict';
-/* IDEmu – temas da interface: Cupertino (padrão), Next Big Thing (iDrive 6 e anteriores) e Bavarian OS (iDrive 8 e posteriores).
+/* IDEmu – temas da interface: Cupertino (padrão), Next Big Thing (NBT Evo e anteriores) e Bavarian OS (MGU22 e posteriores).
    O tema fica em localStorage ("idemu.theme") e em <html data-theme>. Na primeira abertura aparece um pop-up para escolher. */
 (function (IDE) {
   const { h } = IDE;
   const THEMES = [
     { id: 'cupertino', name: 'Cupertino', desc: 'Visual limpo e translúcido, como o macOS. É o tema atual.', cls: 'tp-cup' },
-    { id: 'nbt', name: 'Next Big Thing', desc: 'Inspirado no iDrive 6 e anteriores: preto brilhante, laranja e vermelho, efeito aqua e molduras cromadas.', cls: 'tp-nbt' },
-    { id: 'bavarian', name: 'Bavarian OS', desc: 'Inspirado no iDrive 8 e posteriores: preto profundo, raios vermelhos, botões chanfrados e tipografia leve.', cls: 'tp-bav' },
+    { id: 'nbt', name: 'Next Big Thing', desc: 'Inspirado no NBT Evo e anteriores: preto brilhante, laranja e vermelho, efeito aqua e molduras cromadas.', cls: 'tp-nbt' },
+    { id: 'bavarian', name: 'Bavarian OS', desc: 'Inspirado no MGU22 e posteriores: preto profundo, raios vermelhos, botões chanfrados e tipografia leve.', cls: 'tp-bav' },
   ];
   IDE.themeId = () => { const t = IDE.pref.get('theme', null); return THEMES.some((x) => x.id === t) ? t : 'cupertino'; };
   IDE.applyTheme = function (id) {

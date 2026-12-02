@@ -6,18 +6,18 @@ O IDEmu roda no Windows **sem WSL**: o servidor é o Python do Windows, o QEMU �
 >
 > | Geração | Resultado |
 > |---|---|
-> | iDrive 6 (NBT Evo) | **funciona**: criar, compilar (~1 min), boot a frio (~3 min), HMI com os tiles, rotor/botões respondendo |
+> | NBT Evo | **funciona**: criar, compilar (~1 min), boot a frio (~3 min), HMI com os tiles, rotor/botões respondendo |
 > | CIC | **funciona**: boot ~2 min, Hauptmenü, rotor respondendo |
-> | iDrive 7 | **funciona**: boot a frio ~4 min (TCG), HMI real (Media/Radio, Comunicação) em 1920×720, rotor respondendo |
-> | iDrive 8 | **boot a frio, tela 2880×960 e toque verificados em outro PC**, com Windows 10 22H2 x64, Core i9-13900HX, GeForce RTX 4060 Laptop e firmware G70 `007_023_004` |
+> | MGU18 | **funciona**: boot a frio ~4 min (TCG), HMI real (Media/Radio, Comunicação) em 1920×720, rotor respondendo |
+> | MGU22 | **boot a frio, tela 2880×960 e toque verificados em outro PC**, com Windows 10 22H2 x64, Core i9-13900HX, GeForce RTX 4060 Laptop e firmware G70 `007_023_004` |
 >
 > Se algo falhar, mande a saída do `windows\Build.ps1` e o `renderer.log` / `qemu.log` do ambiente (`environments\<id>\logs`). Rodar a suíte de testes (`python -m unittest discover -s tests`) dá `OK` no Windows (os testes que dependem de `sh`, `openssl` ou symlink são pulados).
 
 | | macOS | Linux | Windows nativo |
 |---|---|---|---|
-| iDrive 5 / 6 (NBT Evo) | sim | sim | **sim** (foco) |
-| iDrive 7 (MGU x86-64) | sim | não | **sim**, sempre boot a frio (~2 min) |
-| iDrive 8 (MGU22 aarch64) | sim | não | **sim, mas lento**: em PC x86 o guest roda em TCG (sem HVF) |
+| NBT Evo (classic) / 6 (NBT Evo) | sim | sim | **sim** (foco) |
+| MGU18 (MGU x86-64) | sim | não | **sim**, sempre boot a frio (~2 min) |
+| MGU22 (MGU22 aarch64) | sim | não | **sim, mas lento**: em PC x86 o guest roda em TCG (sem HVF) |
 | CIC (SH-4A) | sim | não | **sim** (boot ~1 min) |
 | Boot rápido (snapshot) | sim | desligado por padrão | desligado por padrão (`IDEMU_FASTBOOT=1` experimenta) |
 | SSH na head unit | sim | sim | não: o console do guest fica numa porta TCP local (aparece no log do console) |
@@ -30,14 +30,14 @@ O IDEmu roda no Windows **sem WSL**: o servidor é o Python do Windows, o QEMU �
 
 | Geração | Binários em `bin\` | Observações |
 |---|---|---|
-| iDrive 5/6 | `qemu-system-arm.exe`, `glhost.exe` | foco; boot completo ~25–45 s |
+| NBT Evo | `qemu-system-arm.exe`, `glhost.exe` | foco; boot completo ~25–45 s |
 | CIC | `qemu-system-sh4.exe` | placa SH7785 própria; CIC_INPUT/CIC_OUTPUT viram UDP em loopback; quadro em `CreateFileMapping`; boot ~1 min. Se `-machine help` não listar `cic`, tire `--without-default-features` do configure em `tools/qemu/build-sh4-windows.sh` |
-| iDrive 7 | `qemu-system-x86_64.exe`, `glhost7.exe`, `bin\qemu-share\` | RAM compartilhada guest↔glhost7 por mapeamento nomeado do Windows (`idemu-shm` com `memory_region_init_ram_ptr`); precisa de **OpenGL 4.1 core** (driver da placa); sempre boot a frio (~2 min, a caixa "Fast boot" fica inativa); a imagem usa ~3,3 GB + 4 GB esparsos e é bem mais lenta com o Defender (exclua `mgu7\` e a pasta temp); NTFS não guarda symlink nem modo rwx: o IDEmu os anota em `.idemu-meta.json`. `IDEMU_MGU7_ACCEL=whpx` é experimental (provável pânico do kernel) |
-| iDrive 8 | `qemu-system-aarch64.exe` (com `memory-backend-winshm`), `mguhost.exe` | precisa do **ANGLE** (`libEGL.dll`/`libGLESv2.dll`/`d3dcompiler_47.dll` de 64 bits): o IDEmu procura no Edge/Chrome; sem eles, aponte `IDEMU_ANGLE` para a pasta de qualquer app Chromium/Electron/CEF (ex.: `C:\Program Files (x86)\Steam\bin\cef\cef.win64`; é só leitura). Para compilar o guest (ELF aarch64) usa clang do MSYS2 + o `zig ld.lld` (o `ld.lld` do MSYS2 só liga PE): o `Build.ps1` baixa o Zig para `C:\zig` (com checksum). **PSdZData:** use os três `swfl` e os três `swfk` da mesma versão (`007_034_003` ou `007_023_004`). **RAM do guest:** o mapeamento de 12 GiB usa um arquivo temporário no volume de `%TEMP%`. Deixe 12 GiB livres nesse volume. **Desempenho:** em PC x86 o guest aarch64 só roda em TCG: boot de minutos e interface lenta; só Windows on ARM (WHPX, não validado) deve chegar perto do Mac. `IDEMU_MGU_ACCEL` e `IDEMU_MGU_CPU` mudam isso |
+| MGU18 | `qemu-system-x86_64.exe`, `glhost7.exe`, `bin\qemu-share\` | RAM compartilhada guest↔glhost7 por mapeamento nomeado do Windows (`idemu-shm` com `memory_region_init_ram_ptr`); precisa de **OpenGL 4.1 core** (driver da placa); sempre boot a frio (~2 min, a caixa "Fast boot" fica inativa); a imagem usa ~3,3 GB + 4 GB esparsos e é bem mais lenta com o Defender (exclua `mgu7\` e a pasta temp); NTFS não guarda symlink nem modo rwx: o IDEmu os anota em `.idemu-meta.json`. `IDEMU_MGU7_ACCEL=whpx` é experimental (provável pânico do kernel) |
+| MGU22 | `qemu-system-aarch64.exe` (com `memory-backend-winshm`), `mguhost.exe` | precisa do **ANGLE** (`libEGL.dll`/`libGLESv2.dll`/`d3dcompiler_47.dll` de 64 bits): o IDEmu procura no Edge/Chrome; sem eles, aponte `IDEMU_ANGLE` para a pasta de qualquer app Chromium/Electron/CEF (ex.: `C:\Program Files (x86)\Steam\bin\cef\cef.win64`; é só leitura). Para compilar o guest (ELF aarch64) usa clang do MSYS2 + o `zig ld.lld` (o `ld.lld` do MSYS2 só liga PE): o `Build.ps1` baixa o Zig para `C:\zig` (com checksum). **PSdZData:** use os três `swfl` e os três `swfk` da mesma versão (`007_034_003` ou `007_023_004`). **RAM do guest:** o mapeamento de 12 GiB usa um arquivo temporário no volume de `%TEMP%`. Deixe 12 GiB livres nesse volume. **Desempenho:** em PC x86 o guest aarch64 só roda em TCG: boot de minutos e interface lenta; só Windows on ARM (WHPX, não validado) deve chegar perto do Mac. `IDEMU_MGU_ACCEL` e `IDEMU_MGU_CPU` mudam isso |
 
-Para montar somente o guest do iDrive 8, pode-se definir `IDEMU_MGU_ZIG` com o caminho do `zig.exe` (testado com Zig 0.15.2). Essa opção compila o guest ARM64. O `mguhost.exe` e o QEMU aarch64 devem estar em `bin\`, gerados pelo passo `mgu8`.
+Para montar somente o guest do MGU22, pode-se definir `IDEMU_MGU_ZIG` com o caminho do `zig.exe` (testado com Zig 0.15.2). Essa opção compila o guest ARM64. O `mguhost.exe` e o QEMU aarch64 devem estar em `bin\`, gerados pelo passo `mgu8`.
 
-O que o primeiro teste real corrigiu (já no código): extração dos QEMU sem symlink (`--exclude` de `roms/` e `tests/lcitool`, `scripts/symlink-install-tree.py` neutralizado), `libfdt` interno (o MSYS2 MINGW64 não tem o pacote `dtc`), `memory-backend-winshm` registrado no esquema QAPI (`qapi/qom.json`, senão `-object` o recusa), `con.sock` renomeado para `cons.sock` (`CON` é dispositivo reservado no Windows e abrir `con.sock.port` lia o teclado), `longjmp` do `glhost7` trocado pelos built-ins do GCC (o do UCRT quebrava com violação de acesso), caminhos do guest sempre com `posixpath`, pasta de trabalho curta `C:\iw\<ambiente>` na compilação do iDrive 5/6 (os SWFL têm caminhos de ~200 caracteres e o limite do Windows é 260), e ponteiros de 64 bits no `glhost`.
+O que o primeiro teste real corrigiu (já no código): extração dos QEMU sem symlink (`--exclude` de `roms/` e `tests/lcitool`, `scripts/symlink-install-tree.py` neutralizado), `libfdt` interno (o MSYS2 MINGW64 não tem o pacote `dtc`), `memory-backend-winshm` registrado no esquema QAPI (`qapi/qom.json`, senão `-object` o recusa), `con.sock` renomeado para `cons.sock` (`CON` é dispositivo reservado no Windows e abrir `con.sock.port` lia o teclado), `longjmp` do `glhost7` trocado pelos built-ins do GCC (o do UCRT quebrava com violação de acesso), caminhos do guest sempre com `posixpath`, pasta de trabalho curta `C:\iw\<ambiente>` na compilação do NBT Evo (os SWFL têm caminhos de ~200 caracteres e o limite do Windows é 260), e ponteiros de 64 bits no `glhost`.
 
 No teste G70 com firmware 007_023_004, o mguhost encontrou os canais do guest e apresentou a HMI com ANGLE/D3D11. WHPX em Windows ARM64 e outras combinações de GPU e firmware ainda precisam de testes.
 
@@ -46,7 +46,7 @@ No teste G70 com firmware 007_023_004, o mguhost encontrou os canais do guest e 
 * Windows 10 (build 17134 / versão 1803 ou mais novo, por causa dos sockets) ou Windows 11, 64 bits.
 * **Driver OpenGL da placa de vídeo** (NVIDIA/AMD/Intel): o `glhost` precisa de framebuffer objects. Sem driver (VM, Escritório Remoto) o Windows só tem OpenGL 1.1 e o `glhost` avisa e sai; nesse caso instale o Mesa para Windows (opengl32.dll do llvmpipe) ao lado do `glhost.exe`.
 * ~10 GB livres para compilar (MSYS2 + QEMU) e 8 GB de RAM ou mais (a VM usa 2 GB).
-* Seus **próprios** pacotes SWFL (PSdZData). Para o iDrive 6: `swfl_00002719`, `swfl_0000271a` e `swfl_00002720` (versão 007_051_002) e a pasta `mainseries`.
+* Seus **próprios** pacotes SWFL (PSdZData). Para o NBT Evo: `swfl_00002719`, `swfl_0000271a` e `swfl_00002720` (versão 007_051_002) e a pasta `mainseries`.
 * Python 3.10+ (só para rodar a partir do código-fonte; o `.zip` pronto já traz o Python).
 
 ## Caminho 1 — compilar do código-fonte
@@ -74,7 +74,7 @@ Quem recebe o `.zip` descompacta e dá dois cliques em `IDEmu.bat`. O pacote nã
 
 ## Usando
 
-`IDEmu.bat` sobe o servidor e abre `http://127.0.0.1:8765`. Na interface: **Novo ambiente → iDrive 6 → modelo → Procurar pasta…** (seletor do Windows; escolha a pasta com os SWFL) → **Criar → Compilar → Iniciar**. Feche a janela do launcher (ou Ctrl+C) para encerrar; o QEMU e o `glhost` morrem junto (ficam num *job object*).
+`IDEmu.bat` sobe o servidor e abre `http://127.0.0.1:8765`. Na interface: **Novo ambiente → NBT Evo → modelo → Procurar pasta…** (seletor do Windows; escolha a pasta com os SWFL) → **Criar → Compilar → Iniciar**. Feche a janela do launcher (ou Ctrl+C) para encerrar; o QEMU e o `glhost` morrem junto (ficam num *job object*).
 
 Opções do launcher (`windows\IDEmu.ps1`): `-Port 9000`, `-NoBrowser`, `-FastBoot` (experimental), `-ShowWindow` (mostra a janela do renderizador, para diagnóstico).
 
@@ -95,7 +95,7 @@ Os ambientes (VMs) ficam em `environments\` dentro da pasta do IDEmu; o espaço 
 
 ## Limites e pontos de atenção
 
-* **iDrive 5/6 é a geração mais madura**; verifique `hmi_validated: true` no `build.json` do ambiente (HMI de referência 24-03, 1440×540).
+* **NBT Evo é a geração mais madura**; verifique `hmi_validated: true` no `build.json` do ambiente (HMI de referência 24-03, 1440×540).
 * **Desempenho:** o QEMU usa TCG (CPU). O renderizador usa a GPU do Windows (mais rápido que o llvmpipe do Linux), mas o boot completo ainda leva ~25–45 s.
 * **Sem SSH** (não há `sshd` sem privilégios no Windows). O console do guest (`shell.sock`) escuta em `127.0.0.1:<porta>` (a porta aparece no log do console): use `ncat`/PuTTY em modo *Raw*.
 * **Boot rápido** desligado: restaurar snapshot (`-incoming file:`) ainda não foi validado no Windows.

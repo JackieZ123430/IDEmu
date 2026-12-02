@@ -1,4 +1,4 @@
-"""Editor de codificação do iDrive 7 (MGU): parâmetros, valores atuais e de fábrica, backups.
+"""Editor de codificação do MGU18 (MGU): parâmetros, valores atuais e de fábrica, backups.
 
 Fonte: o próprio HMI (HmiMain3D). `tools/mgu/gen_coding7.py` extrai dele o dicionário de parâmetros (1500+), as 16 áreas da memória compartilhada
 `rawcodingdata` e os valores de fábrica, e o `Mgu7.build` grava o resultado em mgu7/coding7.json.
@@ -32,7 +32,7 @@ def available():
 def load():
     p = path()
     if not os.path.isfile(p):
-        raise ValueError('o dicionário de codificação do iDrive 7 ainda não foi extraído: reconstrua o ambiente')
+        raise ValueError('o dicionário de codificação do MGU18 ainda não foi extraído: reconstrua o ambiente')
     m = os.path.getmtime(p)
     if _cache.get('m') != m:
         with open(p) as f:
@@ -85,7 +85,7 @@ def get_value(f, blob):
 
 def parse_hu_capture(value):
     """Read a complete rawcodingdata snapshot, not an E-Sys CAFD or NCD file."""
-    message = 'Use uma captura rawcodingdata válida da tela central do iDrive 7 (4144 bytes).'
+    message = 'Use uma captura rawcodingdata válida da tela central do MGU18 (4144 bytes).'
     if not isinstance(value, str) or len(value) != 2 * CAPTURE_SIZE:
         raise ValueError(message)
     try:

@@ -83,11 +83,11 @@
   const TOUR = [
     { sel: '.brand', title: 'Bem-vindo ao IDEmu', text: 'O IDEmu emula a central multimídia de carros BMW (iDrive). Este menu leva você a cada tela do app.' },
     { sel: '#nav a[data-route="ambientes"]', title: 'Ambientes', text: 'Cada ambiente é um carro virtual: modelo, arquivos de software e codificação. Aqui você cria, liga, duplica e apaga ambientes. Com um ligado, a tela "Head unit" aparece no menu, com o display, o rotor e os botões.' },
-    { sel: '.page-head .btn.primary', title: 'Novo ambiente', text: 'Comece por aqui: escolha a geração (iDrive 5, 6, 7 ou 8), o carro e os arquivos, e o IDEmu monta tudo.', route: 'ambientes' },
+    { sel: '.page-head .btn.primary', title: 'Novo ambiente', text: 'Comece por aqui: escolha a geração (CIC, NBT Evo, MGU18 ou MGU22), o carro e os arquivos, e o IDEmu monta tudo.', route: 'ambientes' },
     { sel: 'a[data-route="estatisticas"]', title: 'Estatísticas avançadas', text: 'Veja desempenho, barramentos e dados do sistema em tempo real.' },
     { sel: '#files-folder', title: 'Pasta de arquivos', text: 'Aponte onde estão os arquivos de software da BMW (PSdZData). Os ambientes usam esses arquivos para montar o sistema.' },
     { sel: '#ui-lang', title: 'Idioma', text: 'Troque o idioma da interface a qualquer hora.' },
-    { sel: '#theme-btn', title: 'Tema', text: 'Escolha entre Cupertino, Next Big Thing (iDrive 6) e Bavarian OS (iDrive 8).' },
+    { sel: '#theme-btn', title: 'Tema', text: 'Escolha entre Cupertino, Next Big Thing (NBT Evo) e Bavarian OS (MGU22).' },
     { sel: '#tour-btn', title: 'Pronto!', text: 'Para ver este tour de novo, use o botão "Tour…" na barra lateral. Bom proveito!' },
   ];
   let active = null;

@@ -4,7 +4,7 @@ que a interface navega e o Finder abre.
 Por geração:
   iDrive 5/6 (NBT Evo)  os três SWFL do ambiente (sistema, marca, HMI), bloco a bloco: <pasta>/os, /brand, /hmi (caminhos como na head unit: fs/sda0/...)
   iDrive 7 (MGU)        os 18 pacotes HAR + o kernel, como na montagem da imagem: a raiz Linux do RSE/HU em <pasta>/root e o kernel em <pasta>/kernel
-  iDrive 8 (MGU22)      a raiz montada (mgu22/base.cpio: sistema, IVI, EXT e os dados SWFK), em <pasta>/root
+  MGU22 (MGU22)      a raiz montada (mgu22/base.cpio: sistema, IVI, EXT e os dados SWFK), em <pasta>/root
   CIC        o IFS de boot (QNX imagefs) em <pasta>/IFS e o EFS_RO (FFS3 + tar.gz do HD) em <pasta>/EFS_RO
 
 A pasta fica no ambiente (iDrive 5/6) ou junto da imagem compartilhada da geração (mgu7/, mgu22/, cic/). Os caminhos pedidos pela API são sempre
@@ -54,7 +54,7 @@ def status(env, env_dir):
 def source_label(env):
     k = env.get('kind')
     if k == 'mgu7': return 'Pacotes HAR do iDrive 7 (18 + kernel)'
-    if k == 'mgu22': return 'Raiz montada do iDrive 8 (sistema, IVI, EXT e dados SWFK)'
+    if k == 'mgu22': return 'Raiz montada do MGU22 (sistema, IVI, EXT e dados SWFK)'
     if k == 'cic': return 'IFS de boot e EFS_RO do CIC'
     return 'Os três SWFL do ambiente (sistema, marca e HMI)'
 
@@ -138,13 +138,13 @@ def _extract_mgu7(out, prog):
         if r.returncode: raise RuntimeError('falha ao extrair %s: %s' % (os.path.basename(f), (r.stderr or r.stdout)[-200:]))
 
 def _extract_mgu22(out, prog):
-    """Lê o cpio "newc" sem compressão que a montagem do iDrive 8 grava (mgu22/base.cpio)."""
+    """Lê o cpio "newc" sem compressão que a montagem do MGU22 grava (mgu22/base.cpio)."""
     from . import mgu
     src = os.path.join(mgu.OUT, 'base.cpio')
-    if not os.path.isfile(src): raise ValueError('a imagem do iDrive 8 ainda não foi montada: compile o ambiente primeiro')
+    if not os.path.isfile(src): raise ValueError('a imagem do MGU22 ainda não foi montada: compile o ambiente primeiro')
     root = os.path.join(out, 'root'); os.makedirs(root)
     total = float(os.path.getsize(src)); links = []
-    prog(0, 'Lendo a raiz do iDrive 8')
+    prog(0, 'Lendo a raiz do MGU22')
     with open(src, 'rb') as f:
         while True:
             h = f.read(110)
@@ -175,7 +175,7 @@ def _extract_mgu22(out, prog):
                 except OSError: pass
             else: f.seek(fsize, 1)
             f.read((4 - fsize % 4) % 4)
-            prog(100 * f.tell() / total, 'Gravando os arquivos do iDrive 8')
+            prog(100 * f.tell() / total, 'Gravando os arquivos do MGU22')
     for dst, tgt in links:
         try:
             if os.path.lexists(dst): os.unlink(dst)

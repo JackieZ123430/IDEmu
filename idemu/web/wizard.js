@@ -137,7 +137,7 @@
 
   /* ================================================================== assistente */
   const STEPS = [
-    { id: 'gen', title: 'Versão do iDrive' }, { id: 'model', title: 'Modelo do carro' }, { id: 'swfl', title: 'Arquivos necessários' },
+    { id: 'gen', title: 'Tipo de central' }, { id: 'model', title: 'Modelo do carro' }, { id: 'swfl', title: 'Arquivos necessários' },
     { id: 'params', title: 'Parâmetros' }, { id: 'review', title: 'Revisar e criar' },
   ];
   const MONTHS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -294,7 +294,7 @@
       if (W.phase === 'edit') {
         const last = W.step === STEPS.length - 1;
         const pr = problems(W.step);
-        const direct = STEPS[W.step].id === 'gen' && genObj() && genObj().direct;   // iDrive 8: tudo vem da PSdZData, não há o que escolher
+        const direct = STEPS[W.step].id === 'gen' && genObj() && genObj().direct;   // MGU22: tudo vem da PSdZData, não há o que escolher
         const next = h('button', { class: 'btn primary lg', type: 'button', disabled: pr.length > 0, onclick: () => (last || direct ? createAndBuild() : go(1)) },
           last || direct ? [ic('wrench', 18), 'Criar e compilar'] : ['Avançar', ic('chevR', 18)]);
         IDE.add(foot, 
@@ -364,16 +364,16 @@
           h('button', { class: 'btn', type: 'button', onclick: pickHome }, ic('folder', 16), W.home ? 'Trocar pasta…' : 'Escolher pasta…'),
           W.home ? h('button', { class: 'btn ghost', type: 'button', onclick: useDefaultHome }, 'Usar a pasta padrão') : null),
         sp ? h('div', { class: 'vmhome-free' + (bad ? ' bad' : low ? ' low' : '') }, ic(bad ? 'alert' : 'info', 14),
-          h('span', null, !sp.writable ? IDE.t('Sem permissão para gravar nesta pasta.') : IDE.t('{size} livres neste disco.', { size: IDE.fmtSize(sp.free) }) + (sp.free < MIN_FREE ? ' ' + IDE.t('É preciso ao menos 1 GB.') : (low ? ' ' + IDE.t('O iDrive 5 e 6 usam cerca de 3 GB por ambiente.') : '')))) : null,
-        direct ? h('p', { class: 'help' }, 'No iDrive 7 e 8 a imagem do sistema (alguns GB) é única e compartilhada: ela fica na pasta do IDEmu. Na pasta escolhida ficam os dados e os logs do ambiente.') : null);
+          h('span', null, !sp.writable ? IDE.t('Sem permissão para gravar nesta pasta.') : IDE.t('{size} livres neste disco.', { size: IDE.fmtSize(sp.free) }) + (sp.free < MIN_FREE ? ' ' + IDE.t('É preciso ao menos 1 GB.') : (low ? ' ' + IDE.t('O NBT Evo usam cerca de 3 GB por ambiente.') : '')))) : null,
+        direct ? h('p', { class: 'help' }, 'No MGU18 e MGU22 a imagem do sistema (alguns GB) é única e compartilhada: ela fica na pasta do IDEmu. Na pasta escolhida ficam os dados e os logs do ambiente.') : null);
     }
     // CIC: o HMI fala o idioma da interface do IDEmu (os que o CIC não tem ficam em inglês; ver LANGUAGES em idemu/cic.py)
     const CIC_LANG = { en: 'en_GB', pt: 'pt_PT', es: 'es_ES', fr: 'fr_FR', de: 'de_DE', it: 'it_IT', tr: 'tr_TR', ru: 'ru_RU' };
     function roleBlock() {
-      const opts = [['hu', 'Tela central', '1920 × 720 · o menu inicial do iDrive 7'], ['rse', 'Banco traseiro (RSE)', '1920 × 1080 · a tela de entretenimento dos bancos de trás']];
+      const opts = [['hu', 'Tela central', '1920 × 720 · o menu inicial do MGU18'], ['rse', 'Banco traseiro (RSE)', '1920 × 1080 · a tela de entretenimento dos bancos de trás']];
       return h('section', { class: 'vmhome' },
-        h('h3', null, 'Qual tela do iDrive 7?'),
-        h('p', { class: 'help' }, 'O iDrive 7 tem duas telas com o mesmo software. Cada ambiente emula uma delas.'),
+        h('h3', null, 'Qual tela do MGU18?'),
+        h('p', { class: 'help' }, 'O MGU18 tem duas telas com o mesmo software. Cada ambiente emula uma delas.'),
         h('div', { class: 'vmhome-row' }, opts.map(([id, t, sub]) => h('button', { type: 'button', class: 'opt' + (W.role === id ? ' sel' : ''), onclick: () => { W.role = id; render(); } },
           h('span', { class: 'opt-main' }, h('b', null, t), h('span', null, sub)), W.role === id ? ic('check', 16) : null))),
         W.role === 'hu' ? huCodingBlock() : null);
@@ -381,13 +381,13 @@
     function huCodingBlock() {
       return h('div', null,
         h('label', { class: 'lbl', for: 'hu-coding-capture' }, 'Codificação da tela central (opcional)'),
-        h('p', { class: 'help' }, 'Use uma captura rawcodingdata de 4144 bytes de um head unit com a mesma versão de HMI. Sem captura, o IDEmu usa a configuração genérica.'),
+        h('p', { class: 'help' }, 'Selecione a captura rawcodingdata de 4144 bytes de um MGU18 com a mesma versão de HMI. Arquivos CAFD e NCD não são importados diretamente. Sem captura, é usada a configuração genérica.'),
         h('input', { class: 'input', id: 'hu-coding-capture', type: 'file', onchange: (ev) => {
           const file = ev.target.files[0];
           if (file && file.size !== 4144) {
             W.huCodingCapture = null;
             render();
-            toast('Use uma captura rawcodingdata válida da tela central do iDrive 7 (4144 bytes).', 'error');
+            toast('Use uma captura rawcodingdata válida da tela central do MGU18 (4144 bytes).', 'error');
             return;
           }
           W.huCodingCapture = file || null;
@@ -406,19 +406,23 @@
         h('p', { class: 'help' }, 'O emulador precisa destes arquivos SWFL. Procure cada um pelo nome, escolha vários de uma vez ou aponte uma pasta e o app acha sozinho. A PSdZData inteira também funciona.'), W.pkgEl);
     }
     function stepGen() {
-      const gens = cat().generations || [];
-      const cards = gens.map((g) => h('button', { type: 'button', class: 'gen' + (W.gen === g.id ? ' sel' : ''), disabled: !g.supported,
+      const families = (cat().generations || []).filter((g) => g.id !== 'id5');
+      const selectedFamily = W.gen === 'id5' ? 'id6' : W.gen;
+      const cards = families.map((g) => h('button', { type: 'button', class: 'gen' + (selectedFamily === g.id ? ' sel' : ''), disabled: !g.supported,
           onclick: () => { if (W.gen !== g.id) { W.gen = g.id; W.coding = null; render(); } } },
-        W.gen === g.id ? h('span', { class: 'gchk' }, ic('check', 20)) : null,
+        selectedFamily === g.id ? h('span', { class: 'gchk' }, ic('check', 20)) : null,
         h('span', { class: 'gn' }, g.name), h('span', { class: 'gs' }, g.sub),
         levelBlock(g),
         g.supported ? null : h('span', { class: 'gb' }, IDE.badge('Ainda sem imagem', 'muted'))));
+      if (families.length) cards.unshift(h('button', { type: 'button', class: 'gen', disabled: true },
+        h('span', { class: 'gn' }, 'CCC'),
+        h('span', { class: 'gs' }, 'Ainda não disponível neste emulador.')));
       if (!W.space && !W.spaceAsked) { W.spaceAsked = true; loadSpace(); }
       if (!vinEl) vinEl = IDE.vinPanel({ value: W.vin ? W.vin.vin : '', hint: 'Opcional. O IDEmu reconhece o modelo, o ano e a central do carro e preenche as etapas seguintes.', useLabel: 'Usar este carro', onUse: useVin });
       return h('div', { class: 'step' },
         h('section', { class: 'vmhome vin-sec' }, h('h3', null, ic('target', 16), ' ', IDE.t('Tem o VIN do seu carro?')), vinEl,
           W.vin ? h('div', { class: 'note ok' }, ic('check', 16), h('span', null, IDE.t('Usando o carro do VIN {vin}: {car}.', { vin: W.vin.vin, car: [W.vin.chassis, W.vin.model_year].filter(Boolean).join(' ') }))) : null),
-        h('h2', null, 'Qual iDrive você quer emular?'),
+        h('h2', null, 'Qual central você quer emular?'),
         h('p', { class: 'help' }, 'A escolha define quais arquivos do sistema serão pedidos. Você não precisa ter a PSdZData inteira: só os arquivos que aparecerem na etapa 3. O nível de funcionalidade mostra o que já funciona em cada versão.'),
         h('div', { class: 'gen-grid' }, cards), genObj() && genObj().direct === 'mgu7' ? roleBlock() : null, pkgBlock(), homeBlock());
     }
@@ -549,7 +553,7 @@
       const lang = opts(ct.languages, [{ code: 'pt_BR', name: 'Português (Brasil)' }]).map((x) => [x.code, x.name]);
       const ctry = opts(ct.countries, [{ code: 'BR', name: 'Brasil' }]).map((x) => [x.code, x.name]);
       const disp = opts(ct.displays, [{ code: '10_25_1440x540', name: '10,25" 1440x540' }]).map((x) => [x.code, x.name]);
-      const hmiv = opts(ct.hmi_versions, [{ code: 'id6_light', name: 'iDrive 6 (tiles)' }]).map((x) => [x.code, x.name]);
+      const hmiv = opts(ct.hmi_versions, [{ code: 'id6_light', name: 'NBT Evo (tiles)' }]).map((x) => [x.code, x.name]);
       const naviList = (ct.navi && ct.navi.length) ? opts(ct.navi, []).map((x) => [x.code, x.name]) : NAVI_OPTS;
       const huPick = IDE.huVariantPicker(() => c.hu_variant || 'professional', (id) => {
         const v = (ct.hu_variants || []).find((x) => x.id === id); c.hu_variant = id;

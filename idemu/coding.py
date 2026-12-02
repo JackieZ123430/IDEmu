@@ -15,7 +15,7 @@ POPULAR = [
     ('language', 'Display', 'Head unit language', 'Language of every menu. Virtual parameter: selects the matching LANGUAGE_* entry as master.'),
     ('STARTUP_TYPE', 'Display', 'Startup screen', 'What the screen shows while the head unit starts.'),
     ('STARTUP_EMBLEM', 'Display', 'Startup logo', 'Which logo variant the startup animation uses.'),
-    ('HMI_ID_VERSION', 'Display', 'iDrive generation', 'Look and structure of the interface (ID6 tiles, ID5 list...).'),
+    ('HMI_ID_VERSION', 'Display', 'Head-unit family', 'Look and structure of the interface (ID6 tiles, ID5 list...).'),
     ('HMI_MAIN_MENU_VERSION', 'Display', 'Main menu style', 'Standard or modern main menu.'),
     ('COMPASS', 'Display', 'Compass', 'Compass in the navigation split screen.'),
     ('SETUP_WIZARD', 'Display', 'Setup wizard', 'First-start assistant.'),

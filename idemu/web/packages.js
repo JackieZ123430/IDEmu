@@ -1,9 +1,9 @@
 'use strict';
-/* IDEmu – arquivos do sistema (SWFL) do CIC, iDrive 7 e 8: lista com os nomes exigidos, escolha um a um, vários de uma vez, ou busca numa pasta.
+/* IDEmu – arquivos do sistema (SWFL) do CIC, MGU18 e MGU22: lista com os nomes exigidos, escolha um a um, vários de uma vez, ou busca numa pasta.
    IDE.pkgPanel(kind, {onChange(status)}) -> elemento (com .status e .reload()); IDE.filesSetup() -> painel completo com a escolha da geração. */
 (function (IDE) {
   const { h, ic, api, post, toast, toastErr } = IDE;
-  const KINDS = [['cic', 'CIC'], ['mgu7', 'iDrive 7'], ['mgu22', 'iDrive 8']];
+  const KINDS = [['cic', 'CIC'], ['mgu7', 'MGU18'], ['mgu22', 'MGU22']];
 
   async function pickNative(kind, prompt, start) {
     if (window.idemuNative) { try { return { native: true, r: await window.idemuNative.pick(kind, prompt, start) }; } catch (e) { /* cai no seletor do servidor */ } }
@@ -101,14 +101,14 @@
     return root;
   };
 
-  /** Painel completo: escolhe a geração (ou a pasta PSdZData do iDrive 5/6) e mostra os arquivos. */
+  /** Painel completo: escolhe a geração (ou a pasta PSdZData do NBT Evo) e mostra os arquivos. */
   IDE.filesSetup = function (o) {
     o = o || {};
     const holder = h('div'); let tab = IDE.pref.get('files.tab', 'cic');
     const tabs = h('div', { class: 'fs-tabs' });
     function render() {
       IDE.clear(tabs); IDE.clear(holder);
-      KINDS.concat([['psdz', 'iDrive 5/6 (PSdZData)']]).forEach(([id, label]) => tabs.appendChild(h('button', { type: 'button', class: 'fs-tab' + (tab === id ? ' on' : ''), onclick: () => { tab = id; IDE.pref.set('files.tab', id); render(); } }, label)));
+      KINDS.concat([['psdz', 'NBT Evo (PSdZData)']]).forEach(([id, label]) => tabs.appendChild(h('button', { type: 'button', class: 'fs-tab' + (tab === id ? ' on' : ''), onclick: () => { tab = id; IDE.pref.set('files.tab', id); render(); } }, label)));
       if (tab === 'psdz') holder.appendChild(IDE.psdzForm({ onSaved: o.onSaved }));
       else holder.appendChild(IDE.pkgPanel(tab, { onChange: o.onChange }));
     }

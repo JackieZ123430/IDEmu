@@ -1,4 +1,4 @@
-"""iDrive 7 (MGU, x86-64 Linux): monta a raiz do RSE a partir da PSdZData e roda QEMU x86-64 (TCG) + glhost7.
+"""MGU18 (MGU, x86-64 Linux): monta a raiz do RSE a partir da PSdZData e roda QEMU x86-64 (TCG) + glhost7.
 O HMI do banco traseiro (HmiMain3D, RSE_HIGH_LEFT) desenha pela ponte GL (ttyS1) e recebe toque pela serial ttyS0 (idemu-wl -> wl_pointer). Detalhes em docs/OUTRAS_GERACOES.md (parte 6)."""
 import glob, json, mmap, os, re, shutil, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 from . import runtime, coding7, ipc
@@ -125,7 +125,7 @@ def hu_coding_schema(psdz):
         return coding7.load()[0]
     package = pick(psdz, '0000567a', APP_VER)
     if not package.endswith('.' + APP_VER):
-        raise ValueError('A versão do HMI não corresponde ao dicionário de codificação do iDrive 7.')
+        raise ValueError('A versão do HMI não corresponde ao dicionário de codificação do MGU18.')
     with tempfile.TemporaryDirectory(prefix='idemu-coding7-') as work:
         binary = os.path.join(work, 'usr', 'bin', 'HmiMain3D')
         output = os.path.join(work, 'coding7.json')
@@ -134,7 +134,7 @@ def hu_coding_schema(psdz):
             raise ValueError('Não foi possível extrair o HMI para validar a codificação.')
         generated = _run(_py() + [TOOLS + '/gen_coding7.py', binary, output])
         if generated.returncode:
-            raise ValueError('Não foi possível extrair o dicionário de codificação do iDrive 7.')
+            raise ValueError('Não foi possível extrair o dicionário de codificação do MGU18.')
         with open(output, encoding='utf-8') as f:
             return json.load(f)
 
@@ -266,7 +266,7 @@ class Mgu7Runtime(runtime.Runtime):
         self.gl = self.q = self.tscfix = None; self.shm = None; self.coding_blob = None; self.wl_ready = threading.Event(); self.snap_dir = os.path.join(env_dir, 'snapshot'); self.snap_state = ''; self._restored = False; self.mon_path = os.path.join(self.run, 'mon.sock'); self.overlay = None; self._con = None; self._con_lock = threading.Lock(); self._inp = None; self._inp_lock = threading.Lock(); self._t_down = 0.0
     def start(self, cold=False):
         self._cold = bool(cold)
-        if not image_ready(): raise RuntimeError('imagem do iDrive 7 não montada')
+        if not image_ready(): raise RuntimeError('imagem do MGU18 não montada')
         find_qemu()
         imported = (self.env.get('coding') or {}).get('hu_capture_imported', False)
         try:
@@ -275,7 +275,7 @@ class Mgu7Runtime(runtime.Runtime):
             if imported:
                 raise RuntimeError('A codificação importada não pôde ser aplicada: %s' % e) from e
             self.coding_blob = None
-            print('codificação do iDrive 7:', e)
+            print('codificação do MGU18:', e)
         for d in (self.run, self.logd): os.makedirs(d, exist_ok=True)
         if IS_WIN:                  # sem sockets em arquivo: portas novas a cada partida (os .port guardam as antigas), e o mapeamento do quadro antigo solto antes de apagá-lo
             m, self._fm = self._fm, None; self._fm_key = None
@@ -396,9 +396,9 @@ class Mgu7Runtime(runtime.Runtime):
             clone_file(self.overlay, os.path.join(tmp, 'disk.qcow2')); os.replace(os.path.join(self.run, 'gl.rec'), os.path.join(tmp, 'gl.rec'))
             json.dump(self.snap_stamps(), open(os.path.join(tmp, 'meta.json'), 'w'))
             shutil.rmtree(self.snap_dir, ignore_errors=True); os.replace(tmp, self.snap_dir); self.snap_state = 'ok'
-            print('iDrive 7: snapshot salvo em %.1f s do boot' % (time.time() - self.t0))
+            print('MGU18: snapshot salvo em %.1f s do boot' % (time.time() - self.t0))
         except Exception as e:
-            self.snap_state = 'erro: %s' % e; shutil.rmtree(tmp, ignore_errors=True); print('iDrive 7: snapshot não salvo:', e)
+            self.snap_state = 'erro: %s' % e; shutil.rmtree(tmp, ignore_errors=True); print('MGU18: snapshot não salvo:', e)
             self._stop_recording()
         finally:
             try: self.hmp('cont')
@@ -505,14 +505,14 @@ class Mgu7Runtime(runtime.Runtime):
         except runtime.BootStopped: pass
         except Exception as e:
             if self.stop_ev.is_set(): return
-            if getattr(self, '_restored', False) and self.state == 'booting' and not getattr(self, '_retried', False):   # snapshot ruim: apaga e faz o boot completo, como o iDrive 5/6
-                print('iDrive 7: boot rápido falhou (%s); fazendo boot completo' % e)
+            if getattr(self, '_restored', False) and self.state == 'booting' and not getattr(self, '_retried', False):   # snapshot ruim: apaga e faz o boot completo, como o NBT Evo
+                print('MGU18: boot rápido falhou (%s); fazendo boot completo' % e)
                 self._retried = True; self._kill_children(); self.drop_snapshot(); self._cold = True; self.boot_kind = 'cold'
                 return self._boot_thread()
             self.err = str(e); self.state = 'error'; self._kill_children()
     STEPS = {'vsomeipd': 'Iniciando os serviços SOME/IP', 'codingshm': 'Carregando a codificação', 'persod': 'Iniciando a persistência', 'ioclc': 'Emulando o controlador de E/S',
              'udpnm': 'Acordando a rede do carro', 'nsm': 'Iniciando o gerenciador de estados', 'nsc': 'Iniciando o controlador de partida', 'wl': 'Iniciando o compositor Wayland',
-             'hmi': 'Iniciando o HMI do iDrive 7 (leva alguns minutos)'}
+             'hmi': 'Iniciando o HMI do MGU18 (leva alguns minutos)'}
     def _console_thread(self, path):
         """Liga ao console serial (ttyS2): grava logs/console.log e acompanha as etapas do init ('== start X')."""
         s = None

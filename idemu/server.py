@@ -108,14 +108,14 @@ class App:
         dvin = ((d.get('coding') or {}).get('vin') or '').upper()
         if dvin and not vin.VIN_RE.match(dvin): raise ApiError('VIN deve ter 17 caracteres (sem I, O, Q)')
         if d.get('kind') == 'mgu7':
-            if not catalog.packages_ok('mgu7'): raise ApiError('faltam arquivos do iDrive 7: escolha-os (ou a pasta) na etapa de arquivos')
+            if not catalog.packages_ok('mgu7'): raise ApiError('faltam arquivos do MGU18: escolha-os (ou a pasta) na etapa de arquivos')
             role = d.get('role') or 'hu'
-            if role not in ('hu', 'rse'): raise ApiError('tela do iDrive 7 desconhecida (use hu ou rse)')
+            if role not in ('hu', 'rse'): raise ApiError('tela do MGU18 desconhecida (use hu ou rse)')
             rse = role == 'rse'
             extra = {} if rse else dict(coding7.DEFAULT_HU)
             capture = d.get('hu_coding_capture')
             if capture is not None:
-                if rse: raise ApiError('A importação de codificação só está disponível para a tela central do iDrive 7.')
+                if rse: raise ApiError('A importação de codificação só está disponível para a tela central do MGU18.')
                 try:
                     raw = coding7.parse_hu_capture(capture)
                     schema = mgu7.hu_coding_schema(catalog.effective_psdz('mgu7'))
@@ -125,7 +125,7 @@ class App:
                 # A leitura do SWFL pode levar alguns segundos. O ID é reservado ao salvar.
                 eid = self._free_id(slug(name), d.get('home'))
             env = {'id': eid, 'name': name, 'created': datetime.datetime.now().isoformat(timespec='seconds'), 'kind': 'mgu7', 'role': role, 'series': 'RSE' if rse else 'HU', 'chassis': 'RSE' if rse else 'HU', 'brand': 'bmw',
-                   'model_name': d.get('model_name') or ('BMW RSE (banco traseiro)' if rse else 'BMW iDrive 7 (tela central)'), 'swfl': {},
+                   'model_name': d.get('model_name') or ('BMW RSE (banco traseiro)' if rse else 'BMW MGU18 (tela central)'), 'swfl': {},
                    'coding': {'language': 'en_GB', 'units': 'metric', 'country': 'GB', 'vin': dvin, 'display': '1920x1080' if rse else '1920x720', 'hmi_version': 'id7', 'navi': '',
                               'extra': extra}, 'net': {}}
             if capture is not None: env['coding']['hu_capture_imported'] = True
@@ -138,7 +138,7 @@ class App:
                    'model_name': d.get('model_name') or 'BMW CIC High', 'swfl': {}, 'coding': {'language': lang, 'units': 'metric', 'country': 'DE', 'vin': dvin, 'display': '1280x480', 'hmi_version': 'id4', 'navi': ''}, 'net': {}}
             return self._save_new(env, d.get('home'))
         if d.get('kind') == 'mgu22':
-            if not catalog.packages_ok('mgu22'): raise ApiError('faltam arquivos do iDrive 8: escolha-os (ou a pasta) na etapa de arquivos')
+            if not catalog.packages_ok('mgu22'): raise ApiError('faltam arquivos do MGU22: escolha-os (ou a pasta) na etapa de arquivos')
             env = {'id': eid, 'name': name, 'created': datetime.datetime.now().isoformat(timespec='seconds'), 'kind': 'mgu22', 'series': 'G70', 'chassis': 'G70', 'brand': 'bmw',
                    'model_name': d.get('model_name') or 'BMW i7', 'swfl': {}, 'coding': {'language': 'en_GB', 'units': 'metric', 'country': 'GB', 'vin': dvin, 'display': '14_9_2880x960', 'hmi_version': 'id8', 'navi': ''}, 'net': {}}
             return self._save_new(env, d.get('home'))
@@ -178,7 +178,7 @@ class App:
         if not env.get('kind'):
             if env['coding'].get('hu_variant') and not catalog.hu_variant(env['coding']['hu_variant']): raise ApiError('tipo de head unit desconhecido')
             if codegen.enum_values('BAUREIHE') and env['chassis'] not in codegen.enum_values('BAUREIHE'): raise ApiError('chassi desconhecido: ' + env['chassis'])
-        # recodificar: refaz só o shim (rápido) se o ambiente já foi compilado (só o iDrive 5/6 tem shim; os outros aplicam a codificação na próxima partida).
+        # recodificar: refaz só o shim (rápido) se o ambiente já foi compilado (só o NBT Evo tem shim; os outros aplicam a codificação na próxima partida).
         # Antes de salvar: se falhar, o env.json continua descrevendo o shim que está no disco.
         if not env.get('kind') and self.build_info(eid)['state'] == 'ready' and ('coding' in d or 'chassis' in d):
             try: self._rebuild_shim(eid, env)
@@ -208,7 +208,7 @@ class App:
         if b and b['state'] == 'building': raise ApiError('já compilando')
         if (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('aguarde a gravação da codificação terminar')
         k = env.get('kind')
-        if k:                                          # CIC, iDrive 7 e 8: a imagem é compartilhada entre os ambientes da geração
+        if k:                                          # CIC, MGU18 e MGU22: a imagem é compartilhada entre os ambientes da geração
             if (k == 'mgu22' and mgu.image_ready()) or (k == 'mgu7' and mgu7.image_ready()) or (k == 'cic' and cic.image_ready()):
                 self.builds.pop(eid, None); return
             for oid, ob in self.builds.items():
@@ -260,7 +260,7 @@ class App:
             if os.path.isdir(s): shutil.copytree(s, t)
             elif os.path.isfile(s): shutil.copy(s, t)
         return self.load_env(nid)
-    # ---- shim (iDrive 5/6) ----
+    # ---- shim (NBT Evo) ----
     SHIM_INPUTS = (os.path.join('shim', 'lib'), os.path.join('guest', 'boot.sh'), os.path.join('guest', 'agent.sh'))
     def _rebuild_shim(self, eid, env):
         tmp = os.path.join(self.env_dir(eid), 'work'); os.makedirs(tmp, exist_ok=True)
@@ -369,8 +369,8 @@ class App:
         threading.Thread(target=run, daemon=True).start()
         return dict(j)
     def flash7(self, eid, env, changes, note, reset, restore):
-        """iDrive 7 e 8: grava as mudanças em env.json e reinicia a VM. O iDrive 7 manda o bloco de codificação pela serial e o guest o escreve na memória compartilhada antes do HMI;
-        o iDrive 8 leva uma coding.tab própria no initramfs (coding8.py). Nos dois o guest imprime "== coding applied N" e a gravação confere N."""
+        """MGU18 e MGU22: grava as mudanças em env.json e reinicia a VM. O MGU18 manda o bloco de codificação pela serial e o guest o escreve na memória compartilhada antes do HMI;
+        o MGU22 leva uma coding.tab própria no initramfs (coding8.py). Nos dois o guest imprime "== coding applied N" e a gravação confere N."""
         k8 = env.get('kind') == 'mgu22'; cmod = coding8 if k8 else coding7
         if self.build_info(eid)['state'] != 'ready': raise ApiError('compile o ambiente antes de gravar a codificação')
         if (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('já existe uma gravação em andamento')
@@ -725,7 +725,7 @@ class H(BaseHTTPRequestHandler):
             nap = 0.002
             while seq == since and time.time() < end and rt.state in ('booting', 'running'):
                 time.sleep(nap); nap = min(nap * 1.5, 0.012); seq = rt.frame_seq()      # espera curta logo depois do quadro anterior, mais longa em tela parada
-            rgba = q.get('fmt') == 'rgba' and hasattr(rt, 'frame_rgba')        # iDrive 7: o quadro já é RGBA; nada de converter no servidor nem no navegador
+            rgba = q.get('fmt') == 'rgba' and hasattr(rt, 'frame_rgba')        # MGU18: o quadro já é RGBA; nada de converter no servidor nem no navegador
             fr = rt.frame_rgba() if rgba else rt.frame_bytes()
             if not fr or fr[0] == since: return 204, b'', 'application/octet-stream', {'X-Frame-Seq': str(seq)}
             return 200, fr[3], 'application/octet-stream', {'X-Frame-Seq': str(fr[0]), 'X-Frame-W': str(fr[1]), 'X-Frame-H': str(fr[2]), 'X-Frame-Fmt': 'rgba' if rgba else 'rgb'}
@@ -744,9 +744,9 @@ class H(BaseHTTPRequestHandler):
             if path == 'input/click':
                 if not hasattr(rt, 'touch'): raise ApiError('toque no display ainda não é suportado pela camada de entrada do guest', 501)
                 rt.touch(int(d['x']), int(d['y']), bool(d.get('down')), bool(d.get('move'))); return {'ok': True}
-        if path == 'guest/run' and m == 'POST':          # depuração (iDrive 7): roda um comando no shell do guest e devolve a saída
+        if path == 'guest/run' and m == 'POST':          # depuração (MGU18): roda um comando no shell do guest e devolve a saída
             rt = A.need_rt()
-            if not hasattr(rt, 'run_guest'): raise ApiError('só no iDrive 7', 501)
+            if not hasattr(rt, 'run_guest'): raise ApiError('só no MGU18', 501)
             return {'out': rt.run_guest(str(d.get('cmd', '')), float(d.get('timeout', 20)))}
         if path == 'logs':
             name = q.get('name', 'console'); tail = int(q.get('tail', 200))

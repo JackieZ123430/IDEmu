@@ -1,4 +1,4 @@
-"""Editor de codificação do iDrive 8 (MGU22): parâmetros, valores atuais e de fábrica, backups.
+"""Editor de codificação do MGU22 (MGU22): parâmetros, valores atuais e de fábrica, backups.
 
 Fonte: o firmware (`tools/mgu/gen_coding8.py`): o esquema cafd_mgu_02_a.bin dá nome, id e opções de cada parâmetro do CAF "infotainment" (1.264) e o
 MGU22_Coding.txt dá o valor do carro (G70BEV) e a seção. O resultado fica em mgu22/coding8.json.
@@ -21,7 +21,7 @@ POPULAR = [
     ('CID_HMI_TOUCH', 'Display and touch', 'HMI touch control', 'The HMI reacts to touch events from the central display.'),
     ('CID_TOUCH_PROXIMITY', 'Display and touch', 'Touch proximity', 'Proximity sensing of the hand before the touch.'),
     ('CID_HMI_ACTIVATION_VIA_TOUCH', 'Display and touch', 'Wake by touch', 'Touching the display activates the HMI.'),
-    ('HMI_ID_VERSION', 'Display and touch', 'iDrive generation', 'Look and structure of the interface.'),
+    ('HMI_ID_VERSION', 'Display and touch', 'Head-unit family', 'Look and structure of the interface.'),
     ('SETUP_WIZARD', 'Display and touch', 'Setup wizard', 'First-start assistant.'),
     ('LEGAL_DISCLAIMER_TIME', 'Display and touch', 'Startup legal disclaimer', 'Seconds the disclaimer stays on screen at startup.'),
     ('DEVELOPER_MENU', 'Display and touch', 'Developer menu', 'Hidden developer menu in the HMI.'),
@@ -70,14 +70,14 @@ def ensure(log=print):
     from . import catalog, mgu
     psdz = catalog.effective_psdz('mgu22')
     if not catalog.packages_ok('mgu22'):
-        raise ValueError('o dicionário de codificação do iDrive 8 ainda não foi extraído: configure a PSdZData e reconstrua o ambiente')
+        raise ValueError('o dicionário de codificação do MGU22 ainda não foi extraído: configure a PSdZData e reconstrua o ambiente')
     import importlib.util
     spec = importlib.util.spec_from_file_location('gen_coding8', os.path.join(mgu.TOOLS, 'gen_coding8.py'))
     m = importlib.util.module_from_spec(spec)
     import sys
     sys.path.insert(0, mgu.TOOLS)
     spec.loader.exec_module(m)
-    log('iDrive 8: extraindo o dicionário de codificação do firmware')
+    log('MGU22: extraindo o dicionário de codificação do firmware')
     m.from_psdz(psdz, path())
 
 
