@@ -2,7 +2,7 @@
 import os, re, subprocess, json, time, shutil, threading, traceback, mimetypes, datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-from . import catalog, builder, runtime, codegen, coding, coding7, coding8, stats, mgu, mgu7, phone, cluster, cic, vin, sysfiles, hostos
+from . import catalog, builder, runtime, codegen, coding, coding7, coding8, stats, mgu, mgu7, phone, cluster, cic, vin, sysfiles, hostos, ipc
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENVS = os.path.join(ROOT, 'environments')
@@ -28,7 +28,7 @@ def fs_space(path):
 class App:
     def __init__(self):
         os.makedirs(ENVS, exist_ok=True)
-        self.rt = None; self.builds = {}; self.flashes = {}; self.lock = threading.RLock()       # start/build/flash/delete: verificação e registro juntos (clique duplo não cria dois QEMU)
+        self.runtimes = {}; self.last_id = None; self.builds = {}; self.flashes = {}; self.lock = threading.RLock()       # start/build/flash/delete: verificação e registro juntos (clique duplo não cria dois QEMU)
 
     # ---- ambientes ----
     def env_dir(self, eid):
@@ -203,7 +203,7 @@ class App:
         with self.lock: return self._start_build(eid)
     def _start_build(self, eid):
         env = self.load_env(eid); env.pop('build', None); env.pop('snapshot', None)
-        if self.rt and self.rt.id == eid and self.rt.state != 'stopped': raise ApiError('pare o ambiente antes de compilar')
+        if self.runtime_for(eid) and self.runtime_for(eid).state != 'stopped': raise ApiError('pare o ambiente antes de compilar')
         b = self.builds.get(eid)
         if b and b['state'] == 'building': raise ApiError('já compilando')
         if (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('aguarde a gravação da codificação terminar')
@@ -232,12 +232,13 @@ class App:
     def delete(self, eid):
         with self.lock: return self._delete(eid)
     def _delete(self, eid):
-        if self.rt and self.rt.id == eid and self.rt.state in ('booting', 'running'): raise ApiError('pare o ambiente antes de excluir')
+        if self.is_running(eid): raise ApiError('pare o ambiente antes de excluir')
         if (self.builds.get(eid) or {}).get('state') == 'building': raise ApiError('aguarde o build terminar antes de excluir')
         if (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('aguarde a gravação da codificação terminar')
         if any(j.get('state') == 'extracting' and os.path.abspath(k).startswith(os.path.abspath(self.env_dir(eid)) + os.sep) for k, j in list(sysfiles._jobs.items())):
             raise ApiError('aguarde a extração dos arquivos do sistema terminar')
-        if self.rt and self.rt.id == eid: self.rt.stop(); self.rt = None
+        self.stop(eid)
+        self.runtimes.pop(eid, None)
         self.builds.pop(eid, None); self.flashes.pop(eid, None); sysfiles.forget(eid)
         d = self.env_dir(eid)
         if os.path.islink(d):                          # VM numa pasta escolhida: apaga só a subpasta <home>/<id> que o IDEmu criou e depois o link
@@ -286,28 +287,70 @@ class App:
     def start(self, eid, cold=False, _flash=False):
         with self.lock: return self._start(eid, cold, _flash)
     def _start(self, eid, cold=False, _flash=False):
-        if self.rt and self.rt.state in ('booting', 'running'): raise ApiError('já existe um ambiente em execução; pare-o primeiro')
+        if self.is_running(eid): raise ApiError('este ambiente já está em execução')
         env = self.load_env(eid); env.pop('build', None); env.pop('snapshot', None)
         if self.build_info(eid)['state'] != 'ready': raise ApiError('compile o ambiente antes de iniciar')
         if not _flash and (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('aguarde a gravação da codificação terminar')   # a própria gravação reinicia a head unit (_flash)
-        if self.rt and self.rt.state != 'stopped':          # o anterior parou com erro: encerra o que tiver sobrado dele (QEMU, renderizador, portas CAN/GPS)
-            try: self.rt.stop()
-            except Exception: traceback.print_exc()
+        previous = self.runtime_for(eid)
+        if previous and previous.state != 'stopped': previous.stop()
         k = env.get('kind')
         if not k and self._shim_stale(eid):              # IDEmu atualizado: refaz o shim (correções do guest, como a entrada do rotor) antes de subir
             try: self._rebuild_shim(eid, env); print('shim de %s refeito (bibliotecas do guest mais novas)' % eid)
             except Exception as e: print('aviso: shim de %s não foi refeito (%s); usando o anterior' % (eid, e))
-        self.rt = cic.CicRuntime(self.env_dir(eid), env) if k == 'cic' else mgu.MguRuntime(self.env_dir(eid), env) if k == 'mgu22' else mgu7.Mgu7Runtime(self.env_dir(eid), env) if k == 'mgu7' else runtime.Runtime(self.env_dir(eid), env)
+        env['net'] = self.runtime_ports(env.get('net') or {})
+        rt = cic.CicRuntime(self.env_dir(eid), env) if k == 'cic' else mgu.MguRuntime(self.env_dir(eid), env) if k == 'mgu22' else mgu7.Mgu7Runtime(self.env_dir(eid), env) if k == 'mgu7' else runtime.Runtime(self.env_dir(eid), env)
+        self.runtimes[eid] = rt
         self.last_id = eid
-        try: self.rt.start(cold=cold)
-        except Exception as e: raise ApiError(str(e), 500)
+        try: rt.start(cold=cold)
+        except Exception as e:
+            self.runtimes.pop(eid, None)
+            try: rt.stop()
+            except Exception: traceback.print_exc()
+            raise ApiError(str(e), 500)
+
+    def runtime_ports(self, net):
+        # Keep the saved configuration unchanged. Resolve conflicts for this launch only.
+        occupied = {value for rt in self.runtimes.values() if rt.state in ('booting', 'running')
+                    for value in rt.env.get('net', {}).values() if isinstance(value, int)}
+        ports = dict(net)
+        ports.setdefault('ssh_port', 2222)
+        for key in ('ssh_port', 'can_port', 'gps_port'):
+            port = ports.get(key)
+            if not port:
+                continue
+            if port in occupied:
+                port = ipc.free_port()
+                while port in occupied:
+                    port = ipc.free_port()
+                ports[key] = port
+            occupied.add(port)
+        return ports
+
+    def runtime_for(self, eid):
+        return self.runtimes.get(eid)
+
+    def is_running(self, eid):
+        rt = self.runtime_for(eid)
+        return rt is not None and rt.state in ('booting', 'running')
+
+    def running_ids(self):
+        return [eid for eid, rt in list(self.runtimes.items()) if rt.state in ('booting', 'running')]
+
+    @property
+    def rt(self):
+        # Unqualified legacy requests target the last active instance.
+        ids = self.running_ids()
+        last = self.runtime_for(self.last_id)
+        if ids and self.last_id not in ids:
+            return self.runtime_for(ids[-1])
+        return last
     # ---- codificação (coding) ----
     def coding_info(self, eid):
         env = self.load_env(eid)
         if env.get('kind') == 'cic': raise ApiError('a edição de codificação ainda não existe para o CIC')
         try: d = coding7.describe(env, self.env_dir(eid)) if env.get('kind') == 'mgu7' else coding8.describe(env, self.env_dir(eid)) if env.get('kind') == 'mgu22' else coding.describe(env, self.env_dir(eid))
         except Exception as e: raise ApiError('não foi possível ler os parâmetros de codificação: %s' % e, 500)
-        d['running'] = bool(self.rt and self.rt.id == eid and self.rt.state in ('booting', 'running'))
+        d['running'] = self.is_running(eid)
         d['flash'] = self.flash_status(eid)
         return d
     def flash_status(self, eid):
@@ -322,7 +365,6 @@ class App:
         if env.get('kind') in ('mgu7', 'mgu22'): return self.flash7(eid, env, changes, note, reset, restore)
         if self.build_info(eid)['state'] != 'ready': raise ApiError('compile o ambiente antes de gravar a codificação')
         if (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('já existe uma gravação em andamento')
-        if self.rt and self.rt.state in ('booting', 'running') and self.rt.id != eid: raise ApiError('outro ambiente está em execução; pare-o primeiro')
         before = json.loads(json.dumps(env.get('coding') or {}))
         try:
             if restore: env['coding'] = coding.read_backup(self.env_dir(eid), restore)['coding']; done = []
@@ -331,7 +373,7 @@ class App:
                 done = coding.apply_changes(env, changes or {})
             tab, rows, warn = codegen.build_table(codegen.profile_for(env))
         except (ValueError, OSError) as e: raise ApiError(str(e))
-        was_running = bool(self.rt and self.rt.id == eid and self.rt.state in ('booting', 'running'))
+        was_running = self.is_running(eid)
         steps = ['Backing up the current coding', 'Writing the coding', 'Restarting the head unit', 'Checking the head unit read it'] if was_running else ['Backing up the current coding', 'Writing the coding']
         j = {'state': 'running', 'step': 0, 'steps': steps, 'error': None, 'rows': rows, 'warnings': warn, 'changes': len(done), 'restarted': was_running, 'verified': False, 'backup': None, 't0': time.time()}
         self.flashes[eid] = j
@@ -342,7 +384,7 @@ class App:
                 j['step'] = 1
                 tmp = os.path.join(self.env_dir(eid), 'work'); os.makedirs(tmp, exist_ok=True)
                 os_dir = os.path.join(tmp, 'os'); self._extract_cfg(env, os_dir)
-                if was_running: self.stop()
+                if was_running: self.stop(eid)
                 self.save_env(env)
                 shutil.rmtree(os.path.join(self.env_dir(eid), 'snapshot'), ignore_errors=True)    # o snapshot embute a codificação antiga
                 builder.build_shim(env, os_dir, os.path.join(self.env_dir(eid), 'images', 'shim.img'))
@@ -350,7 +392,7 @@ class App:
                 if was_running:
                     j['step'] = 2
                     self.start(eid, _flash=True)
-                    rt = self.rt; end = time.time() + 300
+                    rt = self.runtime_for(eid); end = time.time() + 300
                     while rt.state == 'booting' and time.time() < end: time.sleep(0.2)
                     if rt.state != 'running': raise RuntimeError(rt.err or 'a head unit não voltou depois da gravação')
                     j['step'] = 3
@@ -374,7 +416,6 @@ class App:
         k8 = env.get('kind') == 'mgu22'; cmod = coding8 if k8 else coding7
         if self.build_info(eid)['state'] != 'ready': raise ApiError('compile o ambiente antes de gravar a codificação')
         if (self.flashes.get(eid) or {}).get('state') == 'running': raise ApiError('já existe uma gravação em andamento')
-        if self.rt and self.rt.state in ('booting', 'running') and self.rt.id != eid: raise ApiError('outro ambiente está em execução; pare-o primeiro')
         before = json.loads(json.dumps(env.get('coding') or {}))
         try:
             if restore: env['coding'] = coding.read_backup(self.env_dir(eid), restore)['coding']; done = []
@@ -384,7 +425,7 @@ class App:
             blob = cmod.build_tab(env) if k8 else cmod.build_blob(env)
             want = len((blob or ''.join('x\n' for _ in coding8.factory_tab())).splitlines()) if k8 else (len(blob) if blob else 0)
         except (ValueError, OSError) as e: raise ApiError(str(e))
-        was_running = bool(self.rt and self.rt.id == eid and self.rt.state in ('booting', 'running'))
+        was_running = self.is_running(eid)
         steps = ['Backing up the current coding', 'Writing the coding', 'Restarting the head unit', 'Checking the head unit read it'] if was_running else ['Backing up the current coding', 'Writing the coding']
         j = {'state': 'running', 'step': 0, 'steps': steps, 'error': None, 'rows': want, 'warnings': [], 'changes': len(done), 'restarted': was_running, 'verified': False, 'backup': None, 't0': time.time()}
         self.flashes[eid] = j
@@ -393,13 +434,13 @@ class App:
                 old = dict(env); old['coding'] = before
                 j['backup'] = coding.backup(old, self.env_dir(eid), note or 'Before flash')
                 j['step'] = 1
-                if was_running: self.stop()
+                if was_running: self.stop(eid)
                 self.save_env(env)
                 shutil.rmtree(os.path.join(self.env_dir(eid), 'snapshot'), ignore_errors=True)       # o estado salvo embute a codificação antiga
                 if was_running:
                     j['step'] = 2
                     self.start(eid, _flash=True)
-                    rt = self.rt; end = time.time() + 400
+                    rt = self.runtime_for(eid); end = time.time() + 400
                     while rt.state == 'booting' and time.time() < end: time.sleep(0.3)
                     if rt.state != 'running': raise RuntimeError(rt.err or 'a head unit não voltou depois da gravação')
                     j['step'] = 3
@@ -419,8 +460,15 @@ class App:
                 traceback.print_exc(); j['state'] = 'error'; j['error'] = str(e)
         threading.Thread(target=run, daemon=True).start()
         return dict(j)
-    def stop(self):
-        if self.rt: self.rt.stop()
+    def stop(self, eid=None):
+        with self.lock:
+            rt = self.rt if eid is None else self.runtime_for(eid)
+            if rt: rt.stop()
+
+    def stop_all(self):
+        for eid in list(self.runtimes):
+            try: self.stop(eid)
+            except Exception: traceback.print_exc()
     def apply_vin(self, eid, v, variant=None):
         """Coloca o VIN no ambiente e ajusta o carro a ele (chassi, série, ano, HMI, mercado). A marca e a geração do iDrive não mudam num ambiente pronto."""
         env = self.load_env(eid)
@@ -447,17 +495,22 @@ class App:
         elif dec.get('found'):
             upd['model_name'] = ' '.join(x for x in [sug.get('chassis'), sug.get('model_name')] if x)
             if sug.get('generation') and sug['generation'] != gen_env: notes.append('Esse carro saiu de fábrica com o %s; este ambiente emula o %s.' % (sug['generation'].replace('id', 'iDrive '), gen_env.replace('id', 'iDrive ')))
-        if self.rt and self.rt.id == eid and self.rt.state in ('booting', 'running'): notes.append('Reinicie o ambiente para o HMI ler a nova codificação.')
+        if self.is_running(eid): notes.append('Reinicie o ambiente para o HMI ler a nova codificação.')
         return {'env': self.update(eid, upd), 'decode': dec, 'notes': notes}
-    def need_rt(self):
-        if not self.rt or self.rt.state in ('stopped',): raise ApiError('nenhum ambiente em execução', 409)
-        return self.rt
-    def need_can(self):
-        rt = self.need_rt()
+    def request_runtime(self, eid=None):
+        return self.rt if eid is None else self.runtime_for(eid)
+
+    def need_rt(self, eid=None):
+        rt = self.request_runtime(eid)
+        if not rt or rt.state == 'stopped': raise ApiError('nenhum ambiente em execução', 409)
+        return rt
+
+    def need_can(self, eid=None):
+        rt = self.need_rt(eid)
         if not rt.can: raise ApiError('barramento CAN ainda não disponível', 409)
         return rt.can
-    def need_gps(self):
-        rt = self.need_rt()
+    def need_gps(self, eid=None):
+        rt = self.need_rt(eid)
         if not rt.gps: raise ApiError('GPS ainda não disponível', 409)
         return rt.gps
     def phone_link(self):
@@ -568,8 +621,9 @@ class H(BaseHTTPRequestHandler):
         else: d = {}
         if path == 'state':
             settings = catalog.load_settings()
+            active = A.rt
             return {'settings': {'psdz_path': settings.get('psdz_path'), 'psdz_ok': catalog.psdz_ok(settings.get('psdz_path')), 'ui_language': settings.get('ui_language')}, 'envs': A.list_envs(),
-                    'running': A.rt.id if A.rt and A.rt.state in ('booting', 'running') else None, 'version': VERSION}
+                    'running': active.id if active and active.state in ('booting', 'running') else None, 'running_envs': A.running_ids(), 'version': VERSION}
         if path == 'settings' and m == 'POST' and 'ui_language' in d:
             if d['ui_language'] not in ('en', 'pt', 'es', 'fr', 'de', 'it', 'tr', 'ru', 'zh', 'ja'): raise ApiError('idioma inválido')
             catalog.save_settings({'ui_language': d['ui_language']}); return {'ok': True}
@@ -668,7 +722,7 @@ class H(BaseHTTPRequestHandler):
             if act == 'start': A.start(eid, cold=bool(d.get('cold'))); return {'ok': True}
             if act == 'snapshot' and len(P) > 3 and P[3] == 'delete':
                 env = A.load_env(eid)
-                if A.rt and A.rt.id == eid and A.rt.state == 'booting': raise ApiError('aguarde o boot terminar')
+                if A.runtime_for(eid) and A.runtime_for(eid).state == 'booting': raise ApiError('aguarde o boot terminar')
                 shutil.rmtree(os.path.join(A.env_dir(eid), 'snapshot'), ignore_errors=True); return {'ok': True}
             if act == 'coding':
                 sub = P[3] if len(P) > 3 else ''
@@ -679,48 +733,49 @@ class H(BaseHTTPRequestHandler):
                     env = A.load_env(eid); return {'ok': True, 'id': coding.backup(env, A.env_dir(eid), d.get('note', 'Manual backup')), 'backups': coding.list_backups(A.env_dir(eid))}
                 raise ApiError('rota desconhecida', 404)
             if act == 'stop':
-                if A.rt and A.rt.id == eid: A.stop()          # só para o ambiente pedido, não o que estiver rodando
+                A.stop(eid)
                 return {'ok': True}
             if act == 'delete': A.delete(eid); return {'ok': True}
             if act == 'duplicate': return A.duplicate(eid, d.get('name'))
         if path == 'v850/publish' and m == 'POST':       # depuração: envia o Status de uma propriedade MOST ao HMI
-            rt = A.need_rt(); v = getattr(rt, 'v850', None)
+            rt = A.need_rt(q.get('env')); v = getattr(rt, 'v850', None)
             if not v: raise ApiError('V850 virtual indisponível', 409)
             n = v.bridge.publish(int(d['fblock']), int(d['fkt']), bytes.fromhex(d['data']), int(d.get('inst', 0)))
             return {'ok': True, 'delivered': n}
         if path == 'v850/devices' and m == 'POST':       # depuração: registra mais dispositivos MOST do HMI (lista de [fblock, inst])
-            rt = A.need_rt(); v = getattr(rt, 'v850', None)
+            rt = A.need_rt(q.get('env')); v = getattr(rt, 'v850', None)
             if not v: raise ApiError('V850 virtual indisponível (ambiente parado ou modo externo)', 409)
             devs = [(int(a), int(b)) for a, b in d['devices']]
             v.bridge.register_devices(devs)
             return {'ok': True, 'registered': len(devs)}
         if path == 'cluster':                            # cluster (Kombi) e HUD virtuais: CAN + GPS + o que o HMI manda por MOST
-            rt = A.need_rt()
+            rt = A.need_rt(q.get('env'))
             if not getattr(rt, 'can', None): raise ApiError('o cluster e o HUD só existem com um ambiente em execução', 409)
             v = getattr(rt, 'v850', None)
             return cluster.snapshot(rt.can, getattr(rt, 'gps', None), v.bridge if v else None)
         if path == 'v850/seen':                          # depuração: últimas mensagens Set/Get do HMI por (FBlock, instância, função)
-            rt = A.need_rt(); v = getattr(rt, 'v850', None)
+            rt = A.need_rt(q.get('env')); v = getattr(rt, 'v850', None)
             if not v: raise ApiError('V850 virtual indisponível', 409)
             fb = q.get('fblock'); now = time.time()
             return {'seen': [{'fblock': k[0], 'inst': k[1], 'fkt': k[2], 'op': e['op'], 'n': e['n'], 'age': round(now - e['t'], 1), 'data': e['data'].hex()}
                              for k, e in sorted(v.bridge.seen.items()) if fb is None or k[0] == int(fb, 0)]}
         if path == 'v850':
-            rt = A.need_rt(); v = getattr(rt, 'v850', None)
+            rt = A.need_rt(q.get('env')); v = getattr(rt, 'v850', None)
             if not v: raise ApiError('V850 virtual indisponível (ambiente parado ou modo externo)', 409)
             return v.snapshot()
         if path == 'map':
-            rt = A.need_rt(); mp = getattr(rt, 'map', None)
+            rt = A.need_rt(q.get('env')); mp = getattr(rt, 'map', None)
             if not mp: raise ApiError('mapa indisponível (ambiente parado)', 409)
             if m == 'POST':
                 mp.set(zoom=d.get('zoom'), headup=d.get('headup'), night=d.get('night'), source=d.get('source'))
                 catalog.save_settings({'map_source': mp.source, 'map_zoom': mp.zoom, 'map_headup': mp.headup, 'map_night': mp.night})
             return mp.state()
         if path == 'run/status':
-            if not A.rt: return {'state': 'stopped', 'env': None, 'uptime_s': 0, 'boot_step': '', 'boot_pct': 0, 'ports': {}, 'frame_seq': 0, 'fps': 0, 'error': None}
-            return A.rt.status()
+            rt = A.request_runtime(q.get('env'))
+            if not rt: return {'state': 'stopped', 'env': q.get('env'), 'uptime_s': 0, 'boot_step': '', 'boot_pct': 0, 'ports': {}, 'frame_seq': 0, 'fps': 0, 'error': None}
+            return rt.status()
         if path == 'run/frame':                          # próximo quadro, cru (RGB): a tela do navegador pede o seguinte assim que desenha este
-            rt = A.need_rt(); since = int(q.get('since', -1)); end = time.time() + 1.5
+            rt = A.need_rt(q.get('env')); since = int(q.get('since', -1)); end = time.time() + 1.5
             seq = rt.frame_seq()
             nap = 0.002
             while seq == since and time.time() < end and rt.state in ('booting', 'running'):
@@ -730,11 +785,11 @@ class H(BaseHTTPRequestHandler):
             if not fr or fr[0] == since: return 204, b'', 'application/octet-stream', {'X-Frame-Seq': str(seq)}
             return 200, fr[3], 'application/octet-stream', {'X-Frame-Seq': str(fr[0]), 'X-Frame-W': str(fr[1]), 'X-Frame-H': str(fr[2]), 'X-Frame-Fmt': 'rgba' if rgba else 'rgb'}
         if path == 'run/screen.png':
-            rt = A.need_rt(); png, seq = rt.screen_png()
+            rt = A.need_rt(q.get('env')); png, seq = rt.screen_png()
             if not png: raise ApiError('sem imagem ainda', 404)
             return 200, png, 'image/png', {'X-Frame-Seq': str(seq)}
         if P[0] == 'input':
-            rt = A.need_rt()
+            rt = A.need_rt(q.get('env'))
             if path == 'input/key': rt.key(int(d['code']), int(d.get('val', 1))); return {'ok': True}
             if path == 'input/rotor': rt.rotor(int(d.get('delta', 0))); return {'ok': True}
             if path == 'input/tilt':
@@ -745,12 +800,12 @@ class H(BaseHTTPRequestHandler):
                 if not hasattr(rt, 'touch'): raise ApiError('toque no display ainda não é suportado pela camada de entrada do guest', 501)
                 rt.touch(int(d['x']), int(d['y']), bool(d.get('down')), bool(d.get('move'))); return {'ok': True}
         if path == 'guest/run' and m == 'POST':          # depuração (MGU18): roda um comando no shell do guest e devolve a saída
-            rt = A.need_rt()
+            rt = A.need_rt(q.get('env'))
             if not hasattr(rt, 'run_guest'): raise ApiError('só no MGU18', 501)
             return {'out': rt.run_guest(str(d.get('cmd', '')), float(d.get('timeout', 20)))}
         if path == 'logs':
             name = q.get('name', 'console'); tail = int(q.get('tail', 200))
-            rt = A.rt
+            rt = A.request_runtime(q.get('env'))
             if name == 'guest':
                 return {'lines': (list(rt.con)[-tail:] if rt else [])}
             eid = q.get('env') or (rt.id if rt else None) or getattr(A, 'last_id', None)       # sem nada rodando: o último ambiente iniciado nesta sessão
@@ -758,7 +813,7 @@ class H(BaseHTTPRequestHandler):
             envd = A.env_dir(eid)
             f = os.path.join(envd, 'logs', {'console': 'console.log', 'qemu': 'qemu.log', 'renderer': 'renderer.log', 'v850': 'v850.log'}.get(name, 'x'))
             if name == 'build':
-                b = A.builds.get(eid) or next(iter(A.builds.values()), None)
+                b = A.builds.get(eid) if q.get('env') else A.builds.get(eid) or next(iter(A.builds.values()), None)
                 return {'lines': b['log'][-tail:] if b else []}
             if not os.path.isfile(f): return {'lines': []}
             with open(f, 'rb') as fh:
@@ -767,7 +822,7 @@ class H(BaseHTTPRequestHandler):
         if P[0] == 'phone':
             ph = APP.phone_link()
             try:
-                if path == 'phone/start' and m == 'POST': return ph.start()
+                if path == 'phone/start' and m == 'POST': return ph.start(env_id=A.need_rt(q.get('env')).id)
                 if path == 'phone/stop' and m == 'POST': return ph.stop()
             except OSError as e:
                 raise ApiError('não consegui abrir as portas %s e %s para o celular (%s)' % (phone.HTTP_PORT, phone.HTTPS_PORT, e.strerror or e), 409)
@@ -776,12 +831,12 @@ class H(BaseHTTPRequestHandler):
         if P[0] == 'can': return self.api_can(m, path, q, d)
         if P[0] == 'gps': return self.api_gps(m, path, q, d)
         if path == 'ssh/info':
-            rt = A.need_rt()
+            rt = A.need_rt(q.get('env'))
             if not rt.ssh: return {'port': rt.env.get('net', {}).get('ssh_port'), 'host': '127.0.0.1', 'user': '', 'key_path': '', 'command': '', 'state': 'down', 'note': 'SSH ainda não iniciado'}
             return rt.ssh.info()
         raise ApiError('rota desconhecida: ' + path, 404)
     def api_vehicle(self, m, path, q, d):
-        rt = APP.need_rt()
+        rt = APP.need_rt(q.get('env'))
         if getattr(rt, 'kind', None) != 'cic': raise ApiError('o veículo virtual por MOST/IOC só existe para o CIC', 400)
         if path == 'vehicle/state': return rt.vehicle_state()
         if m != 'POST' and path in ('vehicle/set', 'most/send'): raise ApiError('use POST', 405)
@@ -794,7 +849,7 @@ class H(BaseHTTPRequestHandler):
         if path == 'most/seen': return {'fblocks': rt.most_seen()}
         raise ApiError('rota desconhecida', 404)
     def api_can(self, m, path, q, d):
-        can = APP.need_can()
+        can = APP.need_can(q.get('env'))
         if path == 'can/signals': return can.snapshot()
         if path == 'can/set': can.set_signal(d['name'], d['value']); return {'ok': True}
         if path == 'can/frame':
@@ -807,7 +862,7 @@ class H(BaseHTTPRequestHandler):
         if path == 'can/replay': can.replay(d.get('file'), bool(d.get('loop'))); return {'ok': True}
         raise ApiError('rota desconhecida', 404)
     def api_gps(self, m, path, q, d):
-        g = APP.need_gps()
+        g = APP.need_gps(q.get('env'))
         if path == 'gps/state': return g.state()
         if path == 'gps/set': g.set(**d); return {'ok': True}
         if path == 'gps/mode':
@@ -826,7 +881,7 @@ def serve(host='127.0.0.1', port=8765, open_browser=True):
     import signal
     def _bye(*_):          # terminal fechado / kill: não deixa QEMU, renderizador e sshd para trás
         if getattr(APP, '_phone', None): APP._phone.stop()
-        if APP.rt: APP.rt.stop()
+        APP.stop_all()
         os._exit(0)
     for sg in (getattr(signal, n, None) for n in ('SIGTERM', 'SIGHUP', 'SIGBREAK')):      # SIGHUP não existe no Windows; lá o fechar-janela chega como SIGBREAK
         if sg is not None:
@@ -837,7 +892,7 @@ def serve(host='127.0.0.1', port=8765, open_browser=True):
     try: srv.serve_forever()
     except KeyboardInterrupt: pass
     finally:
-        if APP.rt: APP.rt.stop()
+        APP.stop_all()
 
 def _open(url):
     import subprocess

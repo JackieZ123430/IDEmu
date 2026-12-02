@@ -64,11 +64,13 @@ class PhoneLink(object):
         self.app = app; self.lock = threading.Lock(); self.http_port, self.https_port = ports
         self.pin = ''; self.servers = []; self.sessions = {}; self.fails = {}; self.last_seen = 0.0; self.clients = {}
         self.running = False; self.https_ok = False; self.error = ''; self.gps_fixes = 0; self.last_gps = None
+        self.env_id = None
 
     # ---------- ciclo de vida ----------
-    def start(self, pin=None):
+    def start(self, pin=None, env_id=None):
         with self.lock:
             if self.running: return self.state()
+            self.env_id = env_id
             self.pin = pin or '%06d' % secrets.randbelow(1000000); self.sessions = {}; self.fails = {}; self.clients = {}
             self.error = ''; self.gps_fixes = 0; self.last_gps = None
             handler = self._handler()
@@ -123,8 +125,17 @@ class PhoneLink(object):
         return t is not None and time.time() - t < SESSION_S
 
     # ---------- ações ----------
+    def selected_runtime(self):
+        return self.app.request_runtime(self.env_id) if self.env_id is not None else self.app.rt
+
+    def need_runtime(self):
+        return self.app.need_rt(self.env_id) if self.env_id is not None else self.app.need_rt()
+
+    def need_gps(self):
+        return self.app.need_gps(self.env_id) if self.env_id is not None else self.app.need_gps()
+
     def do_input(self, d):
-        rt = self.app.need_rt(); t = d.get('t')
+        rt = self.need_runtime(); t = d.get('t')
         if t == 'rotor': rt.rotor(max(-20, min(20, int(d.get('delta', 0)))))
         elif t == 'key': rt.key(int(d['code']), 1 if int(d.get('val', 1)) else 0)
         elif t == 'tilt':
@@ -146,7 +157,7 @@ class PhoneLink(object):
         except (KeyError, ValueError, AttributeError): return 1440, 540
 
     def do_gps(self, d):
-        g = self.app.need_gps()
+        g = self.need_gps()
         lat, lon = float(d['lat']), float(d['lon'])
         kw = {'lat': lat, 'lon': lon}
         if d.get('speed') is not None and float(d['speed']) >= 0: kw['speed_kmh'] = float(d['speed']) * 3.6        # m/s -> km/h
@@ -194,15 +205,15 @@ class PhoneLink(object):
                 if not link.authed(self.headers.get('Cookie')): return self._send(401, {'error': 'PIN necessário'})
                 try:
                     if path == '/p/state':
-                        rt = link.app.rt
+                        rt = link.selected_runtime()
                         if not rt: return self._send(200, {'state': 'stopped'})
                         d = link._disp(rt); g = None
-                        try: g = link.app.need_gps().state()
+                        try: g = link.need_gps().state()
                         except Exception: pass
                         return self._send(200, {'state': rt.state, 'env': getattr(rt, 'id', ''), 'w': d[0], 'h': d[1], 'touch': hasattr(rt, 'touch'),
                                                 'gps': {k: g[k] for k in ('lat', 'lon', 'speed_kmh', 'heading')} if g else None})
                     if path == '/p/screen.png':
-                        rt = link.app.need_rt(); since = int(q.get('since', -1)); end = time.time() + 2.0
+                        rt = link.need_runtime(); since = int(q.get('since', -1)); end = time.time() + 2.0
                         png, seq = rt.screen_png()
                         while seq == since and time.time() < end and rt.state in ('booting', 'running'):
                             time.sleep(0.05); png, seq = rt.screen_png()

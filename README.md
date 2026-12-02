@@ -4,6 +4,7 @@
 
 - 整合上游 PR [#25](https://github.com/herrbimmer/IDEmu/pull/25)、[#28](https://github.com/herrbimmer/IDEmu/pull/28)、[#29](https://github.com/herrbimmer/IDEmu/pull/29)。
 - 车机运行页直接显示原厂画面，支持原有触控、滚轮和键盘输入。
+- 可以同时启动多个车机环境。环境卡片中的「打开车机」链接可以分别在新标签页打开，画面和输入按各自的环境路由处理。遇到环境之间重复配置的 SSH、CAN 或 GPS 端口时，本次启动会使用不同端口。
 - 方向键左右旋转，上下倾斜，Shift + 左右横向倾斜，Enter 或空格确认。M/B/O/C/R/T/N 对应 MENU/BACK/OPTION/MEDIA/MAP/COM/NAV。
 - 用有权使用的 PSdZData 在本机提供固件。源码包不含 BMW 固件或生成后的镜像。
 

@@ -7,6 +7,7 @@ window.IDE = window.IDE || {};
 (function (IDE) {
   /* I18N-DICT-BEGIN */
   const DICT = [
+    ['este ambiente já está em execução', 'this environment is already running'],
     ['Ainda não disponível neste emulador.', 'Not yet available in this emulator.'],
     ['Selecione a captura rawcodingdata de 4144 bytes de um MGU18 com a mesma versão de HMI. Arquivos CAFD e NCD não são importados diretamente. Sem captura, é usada a configuração genérica.', 'Select a 4,144-byte rawcodingdata capture from an MGU18 with the same HMI version. Direct CAFD and NCD imports are not supported. If omitted, the generic profile is used.'],
     ['O dicionário de codificação não corresponde ao layout da tela central.', 'The coding dictionary does not match the central screen layout.'],

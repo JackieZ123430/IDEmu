@@ -15,7 +15,7 @@ class CatalogTest(unittest.TestCase):
         self.assertTrue(c['series'] and c['generations'])
         self.assertEqual([r['id'] for r in c['roles'][:2]], ['0000271a', '00002720'])
         self.assertTrue(all(r['files'] == [] for r in c['roles']))
-        self.assertEqual([g['id'] for g in c['generations'] if g['supported']], ['id6', 'id5', 'id4', 'id7', 'id8'])
+        self.assertEqual([g['id'] for g in c['generations'] if g['supported']], ['id4', 'id6', 'id5', 'id7', 'id8'])
 
     def test_scan_nested_and_versions(self):
         for f in ('swfl_0000271a.bin.007_051_002', 'swfl_00002719.bin.007_039_008', 'swfl_00002719.bin.007_051_002', 'swfl_99999999.bin.001_001_001', 'swfl_00002720.bin.bak'):
@@ -46,7 +46,7 @@ class StatsTest(unittest.TestCase):
         try:
             os.makedirs(os.path.join(tmp, 'env1', 'images')); open(os.path.join(tmp, 'env1', 'images', 'a.img'), 'wb').write(b'0' * 4096)
             open(os.path.join(tmp, 'env1', 'env.json'), 'w').write('{}')
-            app = type('A', (), {'rt': None})()
+            app = type('A', (), {'rt': None, 'runtime_for': lambda self, eid: None})()
             s = stats.Sampler(app, lambda eid: os.path.join(tmp, eid))
             try:
                 snap = s.snapshot('env1')

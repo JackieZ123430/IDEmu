@@ -33,13 +33,21 @@ def run_root():
     return '/tmp/idemu-%d' % os.getuid()
 
 
-def free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.bind((LOOPBACK, 0))
-        return s.getsockname()[1]
-    finally:
-        s.close()
+def free_port(check_udp=False):
+    # Windows can exclude different port ranges for TCP and UDP.
+    for _ in range(32):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+            tcp.bind((LOOPBACK, 0))
+            port = tcp.getsockname()[1]
+            if not check_udp:
+                return port
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                try:
+                    udp.bind((LOOPBACK, port))
+                except OSError:
+                    continue
+                return port
+    raise OSError('No available loopback TCP/UDP port')
 
 
 def addr(d, name):
@@ -57,7 +65,7 @@ def addr(d, name):
         except (OSError, ValueError):
             pass
         os.makedirs(d, exist_ok=True)
-        port = free_port()
+        port = free_port(check_udp=True)
         tmp = pf + '.tmp'
         with open(tmp, 'w') as f:
             f.write(str(port))

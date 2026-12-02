@@ -2,6 +2,7 @@
 window.IDE = window.IDE || {}; IDE.LANG_DATA = IDE.LANG_DATA || {};
 IDE.LANG_DATA.zh = {
   dict: {
+    "this environment is already running": "这台车机已经在运行。",
     "Not yet available in this emulator.": "此版本尚未支持",
     "Select a 4,144-byte rawcodingdata capture from an MGU18 with the same HMI version. Direct CAFD and NCD imports are not supported. If omitted, the generic profile is used.": "请选择从同一 HMI 版本的 MGU18 读取的 4,144 字节 rawcodingdata。目前无法直接导入 CAFD 或 NCD 文件。跳过此项会使用通用配置。",
     "The coding dictionary does not match the central screen layout.": "编码字典与中控屏的编码布局不匹配。",

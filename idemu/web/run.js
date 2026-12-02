@@ -7,14 +7,19 @@
   const STATE_TXT = { stopped: ['Parado', 'muted'], booting: ['Iniciando', 'info'], running: ['Em execução', 'live'], error: ['Erro', 'danger'] };
 
   /* ====================================================================== view */
-  function mount(root) {
+  function mount(root, routeId) {
     const R = { status: null, lastSeq: -1, haveImage: false, prevState: null };
     const dead = () => R.dead;
+    let environment = routeId || IDE.state.running;
+    function scoped(path) {
+      if (!environment) return path;
+      return path + (path.includes('?') ? '&' : '?') + 'env=' + encodeURIComponent(environment);
+    }
 
     /* ---------- DOM ---------- */
     const barEnv = h('div', { class: 'rb-env' }), barState = h('span'), barUp = h('span', { class: 'rb-stat' }), barFps = h('span', { class: 'rb-stat' });
     const stopBtn = h('button', { class: 'btn danger-o', type: 'button' }, ic('stop', 16), 'Parar');
-    const codingLink = h('a', { class: 'btn', href: '#/coding' }, ic('gear', 16), 'Coding');
+    const codingLink = h('a', { class: 'btn', href: environment ? '#/coding/' + environment : '#/coding' }, ic('gear', 16), 'Coding');
     const environmentsLink = h('a', { class: 'btn', href: '#/ambientes' }, ic('layers', 16), 'Ambientes');
     const bar = h('div', { class: 'run-bar card' }, barEnv, barState, barUp, barFps, h('div', { class: 'spacer' }), environmentsLink, codingLink, stopBtn);
     const bootNote = h('span');
@@ -42,7 +47,8 @@
     function send(path, body) {
       const st = R.status && R.status.state;
       if (st && st !== 'running') { toast(st === 'booting' ? 'Aguarde: o sistema ainda está iniciando.' : 'O emulador não está em execução.', 'info'); return; }
-      q = q.then(() => api(path, { body }).catch((e) => { toastErr(e); }));
+      const target = scoped(path);
+      q = q.then(() => api(target, { body }).catch((e) => { toastErr(e); }));
     }
     let rotorPend = 0, rotorT = null;
     function flushRotor() { clearTimeout(rotorT); rotorT = null; const d = rotorPend; rotorPend = 0; if (d) send('/api/input/rotor', { delta: d }); }
@@ -130,7 +136,7 @@
     stopBtn.addEventListener('click', async () => {
       const env = R.status && R.status.env ? IDE.envById(R.status.env) : null;
       if (!await IDE.confirm({ title: 'Parar o emulador', message: env ? IDE.t('Parar "{name}"? O estado do sistema convidado será perdido.', { name: env.name }) : 'Parar o emulador? O estado do sistema convidado será perdido.', confirmLabel: 'Parar', danger: true, icon: 'stop' })) return;
-      const id = (R.status && R.status.env) || IDE.state.running;
+      const id = environment;
       await IDE.busy(stopBtn, async () => {
         try { await post('/api/env/' + id + '/stop'); toast('Emulador parado.', 'success'); await IDE.refreshState().catch(() => {}); IDE.go('ambientes'); } catch (e) { toastErr(e); }
       });
@@ -147,6 +153,10 @@
     }
     function applyStatus(s) {
       R.status = s;
+      if (!environment && s.env) {
+        environment = s.env;
+        codingLink.href = '#/coding/' + environment;
+      }
       if (s.disp && s.disp[0] && !R.haveImage && dispWrap.dataset.disp !== String(s.disp)) {
         dispWrap.dataset.disp = String(s.disp); dispWrap.style.setProperty('--ar', String(s.disp[0] / s.disp[1]));
         dispSize.textContent = IDE.t('{w} × {h} · clique na tela para tocar', { w: s.disp[0], h: s.disp[1] });
@@ -241,7 +251,7 @@
         if (st !== 'running' && st !== 'booting') { since = -1; await new Promise((r) => setTimeout(r, 200)); continue; }
         if (document.hidden) { await new Promise((r) => setTimeout(r, 500)); continue; }       // aba ou janela escondida: não puxa quadros de vários MB à toa
         try {
-          const r = await fetch('/api/run/frame?fmt=rgba&since=' + since, { cache: 'no-store' });
+          const r = await fetch(scoped('/api/run/frame?fmt=rgba&since=' + since), { cache: 'no-store' });
           if (r.status === 200) {
             const seq = Number(r.headers.get('X-Frame-Seq')), w = Number(r.headers.get('X-Frame-W')), hh = Number(r.headers.get('X-Frame-H'));
             const buf = new Uint8Array(await r.arrayBuffer());
@@ -254,7 +264,7 @@
     }
     const stopLoop = IDE.loop(async () => {
       let s;
-      try { s = await api('/api/run/status'); } catch (e) { return; }
+      try { s = await api(scoped('/api/run/status')); } catch (e) { return; }
       if (!dead()) applyStatus(s);
     }, () => (document.hidden ? 2000 : R.status && R.status.state === 'booting' ? 250 : R.status && R.status.state === 'running' ? 700 : 1000));
     setOverlay('wait', 'Conectando…');

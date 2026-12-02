@@ -16,7 +16,6 @@ OUT = os.path.join(ROOT, 'mgu22')
 MB = 12288
 USBFAKE = ('libusb-1.0.so.0', 'libudev.so.1')
 GUEST_BASE = 0x40000000; INITRD_AT = 0x240000000
-SHM = '/idemu_ram'
 GUEST_FILES = ('libcod.so.0', 'coding.tab', 'libEGL.so.1', 'libGLESv2.so.2', 'idemuwl', 'idemuinput', 'idemuusb', 'libusb-1.0.so.0', 'libudev.so.1', 'libidemuhmi.so')
 BUILD_STEPS = [('kernel e raiz', 10, 'Lendo o kernel e o sistema'), ('IVI e EXT', 25, 'Lendo o contêiner IVI com o HMI'), ('cpio', 55, 'Preparando os arquivos'),
                ('dados da marca', 75, 'Lendo os dados da marca e do carro'), ('juntando', 90, 'Juntando a imagem')]
@@ -165,7 +164,7 @@ def _windows_ram(name, directory):
     return mapping, storage
 
 
-def _prepare_ram(dtb_out, coding_tab=None):
+def _prepare_ram(dtb_out, coding_tab=None, posix_name=None):
     """Carrega o initramfs e grava o DTB. No Windows devolve (mmap, nome da seção, arquivo de backing)."""
     with open(TOOLS + '/guest_boot.sh', 'rb') as f: boot = f.read()
     if IS_WIN: boot = boot.replace(b'\r\n', b'\n')      # checkout com CRLF quebraria o "#!/bin/sh" do guest
@@ -185,11 +184,15 @@ def _prepare_ram(dtb_out, coding_tab=None):
         except OSError as e:
             raise RuntimeError('não consegui mapear a RAM temporária do MGU22: %s' % e) from e
     else:
-        try: _posixshmem.shm_unlink(SHM)
-        except OSError: pass
-        fd = _posixshmem.shm_open(SHM, os.O_CREAT | os.O_RDWR | os.O_EXCL, 0o600)
-        os.ftruncate(fd, MB << 20)
-        m = mmap.mmap(fd, MB << 20, mmap.MAP_SHARED)
+        fd = _posixshmem.shm_open(posix_name, os.O_CREAT | os.O_RDWR | os.O_EXCL, 0o600)
+        try:
+            os.ftruncate(fd, MB << 20)
+            m = mmap.mmap(fd, MB << 20, mmap.MAP_SHARED)
+        except BaseException:
+            _posixshmem.shm_unlink(posix_name)
+            raise
+        finally:
+            os.close(fd)
     pos = INITRD_AT - GUEST_BASE
     try:
         with open(TOOLS + '/virt_mgu22.dtb', 'rb') as f:
@@ -215,11 +218,10 @@ def _prepare_ram(dtb_out, coding_tab=None):
         if storage is not None:
             storage.close()
         else:
-            os.close(fd)
-            try: _posixshmem.shm_unlink(SHM)
+            try: _posixshmem.shm_unlink(posix_name)
             except OSError: pass
         raise
-    if not IS_WIN: m.close(); os.close(fd)
+    if not IS_WIN: m.close()
     return (m, name, storage) if IS_WIN else None
 
 class MguRuntime(runtime.Runtime):
@@ -229,6 +231,7 @@ class MguRuntime(runtime.Runtime):
         self.debug = debug; self.ctl = self.run; self.console_in = os.path.join(self.run, 'console.in'); self._keep = None; self._sock = None
         self._ram = None; self._ram_backing = None; self._ser = None; self._ser_lock = threading.Lock()
         self._render_dir = None
+        self._posix_name = '/idemu-' + uuid.uuid4().hex[:20] if not IS_WIN else None
     def start(self, cold=False):
         if not image_ready(): raise RuntimeError('imagem do MGU22 não montada')
         for d in (self.run, self.logd): os.makedirs(d, exist_ok=True)
@@ -264,7 +267,7 @@ class MguRuntime(runtime.Runtime):
             return n
         except OSError: return 0
     def _mark(self, name): self.marks[name] = round(time.time() - self.t0, 1)
-    def _ram_release(self, shm=None):
+    def _ram_release(self):
         """Solta a RAM compartilhada: macOS apaga o nome do objeto POSIX (a memória some junto com os dois processos); Windows fecha o mmap do Python (o QEMU e o
         mguhost já têm a seção aberta; se ainda não tinham, ela some aqui, que é o desejado ao parar)."""
         if IS_WIN:
@@ -273,7 +276,7 @@ class MguRuntime(runtime.Runtime):
                 try: m.close()
                 except Exception: pass
             return
-        try: _posixshmem.shm_unlink(SHM)
+        try: _posixshmem.shm_unlink(self._posix_name)
         except OSError: pass
     def _con_connect(self, addr, timeout=180):
         """Windows: liga ao console do guest (chardev TCP do QEMU, que espera o IDEmu conectar antes de iniciar o guest) e entrega a saída ao console.log e ao ConsoleMux."""
@@ -313,8 +316,8 @@ class MguRuntime(runtime.Runtime):
             self.coding_rows = len(tab.splitlines()) if tab else 0
             host = mguhost_path(); qargs, accel = accel_args()      # antes de gastar GBs de RAM: falta de mguhost.exe / QEMU aparece logo
             if IS_WIN and not os.path.isfile(QEMU): raise RuntimeError('qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 MINGW64')
-            ram = _prepare_ram(dtb, tab); self._mark('ram')
-            shm = SHM
+            shm = self._posix_name
+            ram = _prepare_ram(dtb, tab, shm); self._mark('ram')
             if IS_WIN:
                 with self._life:
                     if self.stop_ev.is_set():
@@ -347,7 +350,7 @@ class MguRuntime(runtime.Runtime):
                 ser = os.path.join(self.logd, 'console.log'); sl = open(ser, 'wb')
                 cmd = [QEMU, '-M', 'virt,gic-version=3,memory-backend=m0'] + qargs + ['-m', str(MB), '-smp', '4', '-nographic', '-serial', 'mon:stdio',
                        '-object', f'memory-backend-shm,id=m0,size={MB}M', '-dtb', dtb, '-kernel', OUT + '/Image', '-append', args]
-                env = dict(os.environ, DYLD_INSERT_LIBRARIES=OUT + '/guest/qemushm.dylib', IDEMU_SHM_NAME=SHM)
+                env = dict(os.environ, DYLD_INSERT_LIBRARIES=OUT + '/guest/qemushm.dylib', IDEMU_SHM_NAME=shm)
                 self._spawn('q', cmd, stdin=self._keep, stdout=sl, stderr=subprocess.STDOUT, env=env)
                 # shell do guest (ttyAMA0): a entrada é o FIFO que o QEMU lê, a saída é o console.log; o ConsoleMux os expõe em shell.sock e no SSH
                 self.mux = runtime.ConsoleMux(ipc.addr(self.run, 'shell.sock'), self._con_write); self.mux.start()

@@ -4,7 +4,7 @@
   const { h, ic, api, post, toast, toastErr } = IDE;
 
   /* ------------------------------------------------------------------ estado global */
-  IDE.state = { settings: { psdz_path: null }, envs: [], running: null, version: '', loaded: false };
+  IDE.state = { settings: { psdz_path: null }, envs: [], running: null, running_envs: [], version: '', loaded: false };
   let refreshing = null;
   IDE.refreshState = function () {
     if (refreshing) return refreshing;
@@ -24,6 +24,8 @@
     IDE.catalog = c; IDE.catalogAt = Date.now();
     return c;
   };
+
+  IDE.isRunning = (id) => (IDE.state.running_envs || [IDE.state.running]).includes(id);
 
   /* ------------------------------------------------------------------ roteador */
   const ROUTES = { ambientes: 'envs', novo: 'wizard', execucao: 'run', coding: 'coding', estatisticas: 'stats' };
@@ -85,7 +87,7 @@
 
     const cards = new Map();
     const sigOf = (e) => JSON.stringify([e.id, e.name, e.series, e.chassis, e.brand, e.model_name, e.coding, e.net, e.build.state, e.build.error, e.build.built_at, e.snapshot, e.fast_boot,
-      IDE.state.running === e.id, !!IDE.state.running, e.created]);
+      IDE.isRunning(e.id), e.created]);
 
     function btn(cls, icon, label, fn, title) {
       const b = h('button', { class: 'btn ' + cls, type: 'button', title: title || label }, ic(icon, 16), label);
@@ -97,7 +99,7 @@
       const sn = e.snapshot || {};
       if (e.kind === 'cic' || e.kind === 'mgu22') return null;          // sem estado salvo (boot rápido) no CIC e MGU22
       const cb = h('input', { type: 'checkbox', checked: e.fast_boot !== false, disabled: running, 'aria-label': 'Fast boot', onchange: async () => { try { await post('/api/env/' + e.id + '/update', { fast_boot: cb.checked }); await IDE.refreshState(); } catch (er) { toastErr(er); } } });
-      const cold = h('button', { class: 'link', type: 'button', disabled: running || !!IDE.state.running, onclick: (ev) => startEnv(e, ev.currentTarget, true) }, 'Full boot');
+      const cold = h('button', { class: 'link', type: 'button', disabled: running, onclick: (ev) => startEnv(e, ev.currentTarget, true) }, 'Full boot');
       const del = sn.valid ? h('button', { class: 'link', type: 'button', disabled: running, onclick: async () => { try { await post('/api/env/' + e.id + '/snapshot/delete'); await IDE.refreshState(); } catch (er) { toastErr(er); } } }, 'Delete saved state') : null;
       return h('div', { class: 'env-boot' },
         h('label', { class: 'check' }, cb, h('span', null, 'Fast boot')),
@@ -105,19 +107,19 @@
         cold, del);
     }
     function cardEl(e) {
-      const running = IDE.state.running === e.id;
-      const otherRunning = !!IDE.state.running && !running;
+      const running = IDE.isRunning(e.id);
       const bs = e.build.state;
       const [bt, bk] = running ? ['Em execução', 'live'] : (BUILD_BADGE[bs] || BUILD_BADGE.none);
       const c = e.coding || {}, n = e.net || {};
       const actions = [];
       if (running) {
-        actions.push(btn('primary', 'play', 'Abrir execução', () => IDE.go('execucao')));
+        actions.push(h('a', { class: 'btn primary', href: '#/execucao/' + encodeURIComponent(e.id) },
+          ic('play', 16), 'Abrir execução'));
         actions.push(btn('danger-o', 'stop', 'Parar', (b) => stopEnv(e, b)));
       } else {
-        const canStart = bs === 'ready' && !otherRunning;
+        const canStart = bs === 'ready';
         const b = btn('success', 'play', 'Iniciar', (b) => startEnv(e, b),
-          bs !== 'ready' ? 'Compile o ambiente antes de iniciar' : (otherRunning ? 'Outro ambiente está em execução' : 'Iniciar o emulador'));
+          bs !== 'ready' ? 'Compile o ambiente antes de iniciar' : 'Iniciar o emulador');
         b.disabled = !canStart;
         actions.push(b);
       }
@@ -193,7 +195,7 @@
 
     async function startEnv(e, b, cold) {
       await IDE.busy(b, async () => {
-        try { await post('/api/env/' + e.id + '/start', cold ? { cold: true } : {}); await IDE.refreshState().catch(() => {}); IDE.go('execucao'); } catch (er) { toastErr(er); }
+        try { await post('/api/env/' + e.id + '/start', cold ? { cold: true } : {}); await IDE.refreshState().catch(() => {}); IDE.go('execucao/' + e.id); } catch (er) { toastErr(er); }
       });
     }
     async function stopEnv(e, b) {

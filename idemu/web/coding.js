@@ -184,7 +184,7 @@
           IDE.add(msg, h('div', { class: 'note ok' }, ic('check', 16), h('span', null, j.restarted ? (j.verified ? t('Done. The HMI read {n} coding rows after restarting.', { n: j.rows_read }) : t('Done.')) : t('Saved. It applies the next time you start this car.'))));
           (j.warnings || []).forEach((w) => msg.appendChild(h('div', { class: 'note warn' }, ic('alert', 16), h('span', null, w))));
           const b = [h('button', { class: 'btn', type: 'button', onclick: () => m.close() }, t('Close'))];
-          if (j.restarted) b.push(h('button', { class: 'btn primary', type: 'button', onclick: () => { m.close(); IDE.go('execucao'); } }, ic('play', 16), t('Open head unit')));
+          if (j.restarted) b.push(h('button', { class: 'btn primary', type: 'button', onclick: () => { m.close(); IDE.go('execucao/' + eid); } }, ic('play', 16), t('Open head unit')));
           msg.appendChild(h('div', { class: 'row end cod-done' }, b));
         } else {
           IDE.add(msg, h('div', { class: 'note danger' }, ic('alert', 16), h('span', null, t(j.error || 'The flash failed.'))));
@@ -256,7 +256,7 @@
     list.appendChild(h('div', { class: 'loading' }, t('Reading the coding…')));
     renderHead();
     load().then(() => { if (S.data.flash && S.data.flash.state === 'running') flashProgress(); }).catch((e) => { IDE.clear(list); list.appendChild(h('div', { class: 'note danger' }, ic('alert', 16), h('span', null, e.message))); });
-    const offState = IDE.on('state', () => { if (S.data) { const r = !!IDE.state.running && IDE.state.running === eid; if (r !== S.data.running) { S.data.running = r; renderBar(); } } renderHead(); });
+    const offState = IDE.on('state', () => { if (S.data) { const r = IDE.isRunning(eid); if (r !== S.data.running) { S.data.running = r; renderBar(); } } renderHead(); });
     return { unmount() { S.dead = true; offState(); } };
   }
   IDE.views.coding = { mount };

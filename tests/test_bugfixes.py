@@ -85,11 +85,68 @@ class ServerTest(unittest.TestCase):
         class Rt:
             id = 'outro'; state = 'running'; stopped = False
             def stop(self): Rt.stopped = True
-        self.server.APP.rt = Rt()
+        self.server.APP.runtimes[Rt.id] = Rt()
         try:
             self.assertEqual(self.req('POST', '/api/env/nbt/stop')[0], 200)
             self.assertFalse(Rt.stopped)
-        finally: self.server.APP.rt = None
+        finally: self.server.APP.runtimes.pop(Rt.id, None)
+
+    def test_parallel_runtime_inputs_and_stop_are_scoped(self):
+        import json
+        from unittest.mock import patch
+
+        class Runtime:
+            def __init__(self, folder, env):
+                self.env = env
+                self.id = env['id']
+                self.state = 'stopped'
+                self.keys = []
+
+            def start(self, cold=False):
+                self.state = 'running'
+
+            def stop(self):
+                self.state = 'stopped'
+
+            def status(self):
+                return {'env': self.id, 'state': self.state, 'ports': self.env['net']}
+
+            def snapshot_info(self):
+                return {'valid': False, 'size': 0, 'enabled': False}
+
+            def key(self, code, val):
+                self.keys.append((code, val))
+
+        app = self.server.APP
+        env = app.load_env('nbt')
+        app.save_env(dict(env, id='nbt-other'))
+        try:
+            with (
+                patch.object(app, 'build_info', return_value={'state': 'ready'}),
+                patch.object(app, '_shim_stale', return_value=False),
+                patch.object(self.server.runtime, 'Runtime', Runtime),
+            ):
+                for eid in ('nbt', 'nbt-other'):
+                    self.assertEqual(self.req('POST', f'/api/env/{eid}/start')[0], 200)
+                self.assertEqual(self.req('POST', '/api/env/nbt/start')[0], 400)
+                _, body = self.req('GET', '/api/state')
+                self.assertEqual(json.loads(body)['running_envs'], ['nbt', 'nbt-other'])
+                _, first = self.req('GET', '/api/run/status?env=nbt')
+                _, second = self.req('GET', '/api/run/status?env=nbt-other')
+                self.assertNotEqual(json.loads(first)['ports']['ssh_port'], json.loads(second)['ports']['ssh_port'])
+                self.assertEqual(self.req('POST', '/api/input/key?env=nbt', {'code': 8, 'val': 1})[0], 200)
+                self.assertEqual(self.req('POST', '/api/input/key?env=missing', {'code': 8})[0], 409)
+                self.assertEqual(app.runtime_for('nbt').keys, [(8, 1)])
+                self.assertEqual(app.runtime_for('nbt-other').keys, [])
+                self.assertEqual(self.req('POST', '/api/env/nbt-other/stop')[0], 200)
+                _, default_status = self.req('GET', '/api/run/status')
+                self.assertEqual(json.loads(default_status)['env'], 'nbt')
+                self.assertTrue(app.is_running('nbt'))
+        finally:
+            for eid in ('nbt', 'nbt-other'):
+                app.stop(eid)
+                app.runtimes.pop(eid, None)
+            app.delete('nbt-other')
 
     def test_arquivo_estatico_fora_da_pasta_web(self):
         self.assertEqual(self.req('GET', '/../web2/x.js')[0], 404)

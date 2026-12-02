@@ -189,12 +189,17 @@ class Sampler:
     # ---- API ----
     def snapshot(self, eid, since=0.0):
         self.seen = time.time()
-        rt = self.app.rt
+        primary = self.app.rt
+        rt = self.app.runtime_for(eid) if eid and (not primary or primary.id != eid) else primary
         running = rt is not None and rt.state in ('booting', 'running')
-        with self.lock: samples = [s for s in self.hist if s['t'] > since]
+        with self.lock:
+            sampled = rt is primary and (rt is None or self.run_key == (rt.id, rt.t0))
+            samples = [s for s in self.hist if s['t'] > since] if sampled else []
+            static = dict(self.static)
+        if not sampled: static.pop('guest_ram_mb', None)
         eid = eid or (rt.id if rt else None)
         out = {'running': running, 'env': rt.id if rt else None, 'state': rt.state if rt else 'stopped', 'interval': INTERVAL, 'now': round(time.time(), 2),
-               'static': dict(self.static, qemu_pid=rt.q.pid if running and rt.q else None, gl_pid=rt.gl.pid if running and rt.gl else None, boot_kind=getattr(rt, 'boot_kind', None) if running else None),
+               'static': dict(static, qemu_pid=rt.q.pid if running and rt.q else None, gl_pid=rt.gl.pid if running and rt.gl else None, boot_kind=getattr(rt, 'boot_kind', None) if running else None),
                'samples': samples}
         if eid:
             try: out['storage'] = self.storage_of(eid); out['storage_env'] = eid
