@@ -230,9 +230,9 @@ def describe(env, env_dir):
     groups = sorted({x['group'] for x in out})
     lang = (env.get('coding') or {}).get('language', 'en_GB')
     from .catalog import LANGS
-    names = dict(LANGS)
+    names = dict(codegen.EXTRA_LANG_NAMES, **dict(LANGS))
     virtual = {'name': 'language', 'label': 'Head unit language', 'desc': popular['language'][3], 'popular': 'Display', 'group': 'LANGUAGE', 'bits': 0, 'max': 0, 'virtual': True,
-               'options': [{'value': c, 'raw': c, 'label': names.get(c, c)} for c in codegen.LANG_FEATURE], 'factory': None, 'value': lang, 'coded': True}
+               'options': [{'value': c, 'raw': c, 'label': names.get(c, c)} for c in codegen.ALL_LANG_FEATURE], 'factory': None, 'value': lang, 'coded': True}
     return {'params': [virtual] + out, 'groups': [{'id': g, 'label': GROUP_LABELS.get(g, g.replace('_', ' ').title())} for g in groups],
             'popular_order': [p[0] for p in POPULAR], 'popular_groups': list(dict.fromkeys(p[1] for p in POPULAR)),
             'backups': list_backups(env_dir)}
@@ -246,7 +246,7 @@ def apply_changes(env, changes):
     done = []
     for name, val in changes.items():
         if name == 'language':
-            if val not in codegen.LANG_FEATURE:
+            if val not in codegen.ALL_LANG_FEATURE:
                 raise ValueError('idioma desconhecido: %s' % val)
             done.append((name, cd.get('language'), val))
             cd['language'] = val
