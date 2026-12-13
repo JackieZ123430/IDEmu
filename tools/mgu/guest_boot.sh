@@ -54,8 +54,20 @@ echo IDEMU-HMI-START
   LD_PRELOAD=/idemu/libidemuhmi.so $H/bin/Hmi8 -bsc -ap=$H/lib/hmi/applet -ro=$H/share/hmi/data/ro/ -lm=ramses_thread $HMILOG >> /tmp/hmi.log 2>&1
   r=$?; n=$((n+1)); echo "IDEMU-HMI-EXIT status=$r vez=$n up=$(cut -d' ' -f1 /proc/uptime)"; sleep 1
 done) &
-(while :; do
+(last=""; same=0
+while :; do
   sleep 30; P=$(pidof Hmi8)
-  echo "IDEMU-HB $(grep -E 'VmRSS' /proc/$P/status | tr -s ' \t' ' ') threads=$(ls /proc/$P/task | wc -l) up=$(cut -d' ' -f1 /proc/uptime)"
+  rss=$(grep -E 'VmRSS' /proc/$P/status | tr -s ' \t' ' ')
+  echo "IDEMU-HB $rss threads=$(ls /proc/$P/task | wc -l) up=$(cut -d' ' -f1 /proc/uptime)"
+  # HMI vivo mas sem crescer por 2 min (4 batimentos): despeja no console o que ele e os daemons dizem, onde cada thread dorme e quem consome CPU; repete a cada 5 min
+  if [ -n "$P" ] && [ "$rss" = "$last" ]; then same=$((same+1)); else same=0; fi; last="$rss"
+  if [ $same -eq 4 ] || { [ $same -gt 4 ] && [ $((same % 10)) -eq 4 ]; }; then
+    echo "IDEMU-STALL begin same=$same"
+    echo "-- hmi.log"; tail -n 20 /tmp/hmi.log 2>/dev/null
+    for d in mediaapp NavController persod devicemanager pim; do echo "-- d_$d.log"; tail -n 4 /tmp/d_$d.log 2>/dev/null; done
+    echo "-- wchan das threads do Hmi8"; for t in /proc/$P/task/*; do echo "$(cat $t/comm 2>/dev/null) $(cat $t/wchan 2>/dev/null) $(cut -d' ' -f3 $t/stat 2>/dev/null)"; done | sort | uniq -c | sort -rn | head -n 12
+    echo "-- loadavg $(cat /proc/loadavg) meminfo $(grep -E 'MemFree|MemAvailable' /proc/meminfo | tr -s ' \n' ' ')"
+    echo "IDEMU-STALL end"
+  fi
 done) &
 exec /bin/sh

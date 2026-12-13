@@ -29,6 +29,26 @@ class AngleTest(unittest.TestCase):
             else: os.environ['IDEMU_ANGLE'] = old
 
 
+class BootDiagTest(unittest.TestCase):
+    LOG = ['== coding applied 12', 'IDEMU-HMI-START', 'IDEMU-HB VmRSS: 600000 kB threads=57 up=40', 'IDEMU-HB VmRSS: 604460 kB threads=57 up=70',
+           'IDEMU-HB VmRSS: 604460 kB threads=57 up=100', 'IDEMU-HB VmRSS: 604460 kB threads=57 up=130', 'IDEMU-HB VmRSS: 604460 kB threads=57 up=160']
+
+    def test_milestones(self):
+        m = mgu.console_milestones(self.LOG)
+        self.assertTrue(m['coding'] and m['hmi_start']); self.assertEqual(m['hmi_exits'], 0)
+        self.assertEqual(m['rss_kb'][-1], 604460)
+
+    def test_hint_reports_flat_rss_and_diag_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = mgu.MguRuntime(tmp, {'id': 'teste-mgu'}); os.makedirs(rt.logd, exist_ok=True)
+            rt.state = 'booting'; rt.t0 = 0; rt.marks = {}; rt.step = 'x'; rt.pct = 95
+            open(os.path.join(rt.logd, 'console.log'), 'w').write('\n'.join(self.LOG))
+            self.assertIn('memória parada em 604460 kB', rt._hint())
+            rt.write_diag('teste')
+            t = open(os.path.join(rt.logd, 'boot-diag.txt'), encoding='utf-8').read()
+            self.assertIn('estimativa por tempo', t); self.assertIn('hmi_start=True', t)
+
+
 class CommandTest(unittest.TestCase):
     def test_input_commands(self):
         with tempfile.TemporaryDirectory() as tmp:

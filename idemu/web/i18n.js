@@ -1464,6 +1464,8 @@ window.IDE = window.IDE || {};
     ['não consegui ligar ao console do QEMU em %s; veja logs/qemu.log', 'could not connect to the QEMU console at %s; see logs/qemu.log'],
     ['qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 MINGW64', 'qemu-system-aarch64.exe not found in bin/: build it with "bash tools/qemu/build-aarch64-windows.sh" in the MSYS2 MINGW64 shell'],
     ['(emulação TCG: pode levar vários minutos)', '(TCG emulation: it can take several minutes)'],
+    ['Iniciando o HMI do iDrive 8 (parece parado: veja logs/boot-diag.txt)', 'Starting the iDrive 8 HMI (looks stuck: see logs/boot-diag.txt)'],
+    ['o HMI não desenhou em %d minutos; veja logs/boot-diag.txt e logs/console.log', 'the HMI did not draw within %d minutes; see logs/boot-diag.txt and logs/console.log'],
     ['o HMI não desenhou em %d minutos; veja logs/console.log', 'the HMI did not draw within %d minutes; see logs/console.log'],
     ['mguhost.exe não encontrado em bin/: compile com "bash src/mgu22/build-windows.sh host" no shell MSYS2 MINGW64', 'mguhost.exe not found in bin/: build it with "bash src/mgu22/build-windows.sh host" in the MSYS2 MINGW64 shell'],
     ['ANGLE não encontrado: instale o Microsoft Edge ou o Google Chrome (de 64 bits), ou defina IDEMU_ANGLE com a pasta de libEGL.dll e libGLESv2.dll', 'ANGLE not found: install Microsoft Edge or Google Chrome (64-bit), or set IDEMU_ANGLE to the folder with libEGL.dll and libGLESv2.dll'],
