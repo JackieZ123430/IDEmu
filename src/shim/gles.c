@@ -13,11 +13,12 @@ static eb_t *eb_find(u32 id,int create){
   for(i=0;i<512;i++) if(!ebs[i].id){ ebs[i].id=id; return &ebs[i]; }
   return 0;
 }
-static u32 tsize(u32 type){ switch(type){case 0x1400:case 0x1401:return 1;case 0x1402:case 0x1403:return 2;case 0x1404:case 0x1405:case 0x1406:return 4;default:return 4;} }
+/* bytes por componente; 0x8D61 = GL_HALF_FLOAT_OES, 0x140B = GL_HALF_FLOAT */
+static u32 tsize(u32 type){ switch(type){case 0x1400:case 0x1401:return 1;case 0x1402:case 0x1403:case 0x8D61:case 0x140B:return 2;case 0x1404:case 0x1405:case 0x1406:return 4;default:return 4;} }
 static u32 pixbpp(u32 fmt,u32 type){
   u32 ch=4;
   switch(type){ case 0x8363:case 0x8033:case 0x8034:return 2; case 0x1403:case 0x1402: if(fmt==0x1902||fmt==0x84F9) return 2; break; case 0x1405: case 0x84FA: return 4; }
-  switch(fmt){ case 0x1906:case 0x1909:case 0x1902:ch=1;break; case 0x190A:ch=2;break; case 0x1907:ch=3;break; default:ch=4; }
+  switch(fmt){ case 0x1906:case 0x1909:case 0x1902:case 0x1903:ch=1;break; case 0x190A:case 0x8227:ch=2;break; case 0x1907:ch=3;break; default:ch=4; }
   return ch*tsize(type);
 }
 static void wcopy(u32*dst,const void*src,u32 n){ memcpy(dst,src,n); if(n&3) memset((u8*)dst+n,0,4-(n&3)); }
