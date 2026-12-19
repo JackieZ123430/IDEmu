@@ -45,3 +45,24 @@ and multi-line input is echoed back; background the daemon and read the log in a
 4. Then the Mac-side file transfer already planned in `docs/PENDRIVE.md`.
 
 Nothing here has been shown on screen: the Media menu still has no USB source.
+
+## Second round of experiments (still no fix)
+
+- `partman` (`/usr/bin/partman`, the PartitionManager CommonAPI service) starts and registers in the guest. With it, `mediaengine` and
+  `mediaindexer` all running, `mediaonoff` still logs the same two unfulfilled conditions. `mediaonoff` has no proxy for partman in its
+  registered-proxy list, so the "HDD partitions" condition does not come from it.
+- `EnableNodeStateManager=false` in a patched copy of the static config (passed with `-c`): the NSM state changes (5 -> 1) but the conditions stay.
+- Enabling the commented-out `hddMgrMock` service thread in a patched config: `mediaonoff` exits right after reading the config
+  (the mock component is not compiled into this build).
+- The lifecycle components it must connect to (`MediaEngine1..9`, `MediaManager`, the `ExternalMassStorage_*` and other sources) are the
+  `MediaOperatingState` stubs published by `mediaapp`/`mediaengine`/`mediaindexer`; the "initialize lifecycle clients" step is never reached
+  because the state machine does not leave the condition check.
+- Conclusion: config edits and the already-available daemons are not enough. The way forward is disassembling `COnOffSystemState`
+  (who sets `HDD_PA` and `CSNIP`) or a runtime patch/preload on that logic; plus the systemd/Keystore/Grim/IOSecureKvs stand-ins.
+
+## Relation to issue #30 (iDrive 8 stuck at 95 %)
+
+Unrelated. In the default boot (`IDEMU_MGU_USB` unset) `mediaonoff` is never started, and `mediaapp` waiting for it does not block the HMI
+(on macOS/HVF the environment reaches "running" in about 50 s with `mediaapp` in exactly this state). The 95 % mark is only the cap of the
+boot progress bar while `idemu/mgu.py` waits for the second frame from the renderer, so #30 means the HMI never drew a second frame
+(on Windows the HMI memory stays flat after `IDEMU-HMI-START`); look at the renderer log and the Windows (WHPX/shared-memory) path instead.
