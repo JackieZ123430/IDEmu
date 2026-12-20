@@ -38,6 +38,12 @@ fi
 rdaemon() { n=$1; shift; (cd /; DBUS_SESSION_BUS_ADDRESS=unix:path=/run/dbus/session VSOMEIP_APPLICATION_NAME=$n ECU=MGU_02_L HWVAR=highf APP_BOOT_MAX_COUNTER=10000 RSU_BOOT_MAX_COUNTER=5 LD_LIBRARY_PATH=/usr/lib COMMONAPI_CONFIG=/etc/conn_commonapi.ini COMMONAPI_DBUS_CONFIG=/etc/conn_commonapi-dbus.ini exec "$@" > /tmp/d_$n.log 2>&1) & }
 if [ $USB = 1 ]; then
   rdaemon idemuusb /idemu/idemuusb
+  # IOC emulado no host (2a serial, ttyAMA1): inc-srv fala com ele e o ioc-abstraction publica o estado de energia que o NSM espera
+  if [ -c /dev/ttyAMA1 ] && grep -q idemu.ioc /proc/cmdline; then
+    mkdir -p /var/run/inc-server
+    rdaemon inc-srv /usr/bin/inc-srv --baudrate=115200 --serial=/dev/ttyAMA1; sleep 2
+    rdaemon ioc-abstraction /usr/bin/ioc-abstraction
+  fi
   rdaemon nsm /usr/bin/NodeStateManagerFRONT
   rdaemon usbDaemon /usr/bin/usbDaemon
 fi

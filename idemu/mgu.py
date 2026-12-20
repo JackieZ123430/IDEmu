@@ -6,7 +6,7 @@ roda em WHPX (só Windows on ARM) ou em TCG (emulação pura, bem mais lenta que
 try: import _posixshmem            # iDrive 8 (macOS): memória compartilhada POSIX; não existe no Windows
 except ImportError: _posixshmem = None
 import glob, json, mmap, os, platform, re, shutil, struct, subprocess, sys, threading, time
-from . import runtime, coding8, ipc, hostos
+from . import runtime, coding8, ipc, hostos, ioc
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.join(ROOT, 'tools', 'mgu')
@@ -242,6 +242,17 @@ class MguRuntime(runtime.Runtime):
             return
         try: _posixshmem.shm_unlink(SHM)
         except OSError: pass
+    def _ioc_profile(self):
+        """Perfil do IOC emulado (mgu22/ioc.json, local), ou None se não houver / IDEMU_IOC_OFF."""
+        pf = os.path.join(OUT, 'ioc.json')
+        if not os.path.isfile(pf) or os.environ.get('IDEMU_IOC_OFF'): return None
+        try: return ioc.load_profile(pf)
+        except (OSError, ValueError, KeyError) as e: print('IOC emulado desligado (mgu22/ioc.json):', e); return None
+    def _ioc_start(self):
+        """IOC emulado na 2ª serial (ttyAMA1): sem ele o NSM não vê estado de energia e desliga o nó. Precisa do perfil local mgu22/ioc.json (ver idemu/ioc.py)."""
+        prof = self._ioc_profile()
+        if prof is None: return
+        self._ioc = ioc.IocEmu(lambda: ipc.connect_once(self.ioc_addr), prof, self.stop_ev).start()
     def _con_connect(self, addr, timeout=180):
         """Windows: liga ao console do guest (chardev TCP do QEMU, que espera o IDEmu conectar antes de iniciar o guest) e entrega a saída ao console.log e ao ConsoleMux."""
         end = time.time() + timeout; s = None
@@ -285,12 +296,14 @@ class MguRuntime(runtime.Runtime):
                 gkw['env'] = dict(os.environ, MGUHOST_INPUT=ipc.addr(self.run, 'input.sock'), **({'MGUHOST_FULLSCAN': '1'} if accel == 'whpx' else {}))
             self._spawn('gl', [host, shm, str(MB), self.run, angle], stdout=hl, stderr=hl, **gkw)
             time.sleep(0.5)
-            args = 'console=ttyAMA0 loglevel=3 rdinit=/idemu.sh rootfstype=ramfs selinux=0 enforcing=0 panic=0 log_buf_len=2M' + (' idemu.debug' if self.debug else '') + (' idemu.dlt' if os.environ.get('IDEMU_MGU_DLT') else '') + (' idemu.usb' if os.environ.get('IDEMU_MGU_USB') else '') + ' idemu.time=%d' % time.time()
+            self.ioc_addr = ipc.addr(self.run, 'ioc.sock')
+            args = 'console=ttyAMA0 loglevel=3 rdinit=/idemu.sh rootfstype=ramfs selinux=0 enforcing=0 panic=0 log_buf_len=2M' + (' idemu.debug' if self.debug else '') + (' idemu.dlt' if os.environ.get('IDEMU_MGU_DLT') else '') + (' idemu.usb' if os.environ.get('IDEMU_MGU_USB') else '') + (' idemu.ioc' if self._ioc_profile() else '') + ' idemu.time=%d' % time.time()
             if IS_WIN:
                 # console do guest: chardev TCP (QEMU escuta e espera o IDEmu; ver _con_connect). Mais robusto que o stdio do QEMU no Windows, que quer um console de verdade.
                 con = ipc.addr(self.run, 'console.sock')
                 cmd = [QEMU, '-M', 'virt,gic-version=3,memory-backend=m0'] + qargs + ['-m', str(MB), '-smp', '4', '-display', 'none', '-monitor', 'none',
                        '-chardev', 'socket,id=con0,host=%s,port=%d,server=on,wait=on' % (ipc.LOOPBACK, ipc.port_of(con)), '-serial', 'chardev:con0',
+                       '-serial', ipc.chardev(self.ioc_addr),
                        '-object', f'memory-backend-winshm,id=m0,size={MB}M,shm-name={shm}', '-dtb', dtb, '-kernel', OUT + '/Image', '-append', args]
                 ql = open(os.path.join(self.logd, 'qemu.log'), 'wb')
                 self._spawn('q', cmd, stdin=subprocess.DEVNULL, stdout=ql, stderr=subprocess.STDOUT)
@@ -299,13 +312,14 @@ class MguRuntime(runtime.Runtime):
             else:
                 os.mkfifo(self.console_in); self._keep = os.open(self.console_in, os.O_RDWR)
                 ser = os.path.join(self.logd, 'console.log'); sl = open(ser, 'wb')
-                cmd = [QEMU, '-M', 'virt,gic-version=3,memory-backend=m0'] + qargs + ['-m', str(MB), '-smp', '4', '-nographic', '-serial', 'mon:stdio',
+                cmd = [QEMU, '-M', 'virt,gic-version=3,memory-backend=m0'] + qargs + ['-m', str(MB), '-smp', '4', '-nographic', '-serial', 'mon:stdio', '-serial', ipc.chardev(self.ioc_addr),
                        '-object', f'memory-backend-shm,id=m0,size={MB}M', '-dtb', dtb, '-kernel', OUT + '/Image', '-append', args]
                 env = dict(os.environ, DYLD_INSERT_LIBRARIES=OUT + '/guest/qemushm.dylib', IDEMU_SHM_NAME=SHM)
                 self._spawn('q', cmd, stdin=self._keep, stdout=sl, stderr=subprocess.STDOUT, env=env)
                 # shell do guest (ttyAMA0): a entrada é o FIFO que o QEMU lê, a saída é o console.log; o ConsoleMux os expõe em shell.sock e no SSH
                 self.mux = runtime.ConsoleMux(ipc.addr(self.run, 'shell.sock'), self._con_write); self.mux.start()
                 threading.Thread(target=self._tail_console, args=(ser,), daemon=True).start()
+            self._ioc_start()
             self.step = 'Iniciando o sistema do carro'; self.pct = 15
             slow = accel == 'tcg'                   # TCG: dezenas de vezes mais lento que HVF/WHPX; o prazo e a barra de progresso acompanham
             end = time.time() + (3600 if slow else 300); unlinked = False
@@ -333,6 +347,7 @@ class MguRuntime(runtime.Runtime):
                 self._ram_release()
     def _kill_children(self):
         runtime.Runtime._kill_children(self)
+        if getattr(self, '_ioc', None) is not None: self._ioc.close(); self._ioc = None
         if self._keep is not None:
             try: os.close(self._keep)
             except OSError: pass

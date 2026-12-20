@@ -213,3 +213,53 @@ the iDrive 6 V850 is. It is a separate piece of work and was not started beyond
 the link layer. Until it exists the HMI cannot be kept alive past about three
 minutes, so media and the navigation splash cannot be checked on screen with
 the node staying up.
+
+## Seventh round: an emulated IOC on a second serial port
+
+Implemented in `idemu/ioc.py` (engine), `idemu/mgu.py` (second serial, thread),
+`tools/mgu/virt_mgu22.dtb` (a second PL011 so the guest sees `/dev/ttyAMA1`) and
+`tools/mgu/guest_boot.sh` (starts `inc-srv` and `ioc-abstraction` on that port).
+It only runs when a local profile `mgu22/ioc.json` exists. The profile carries the
+protocol constants (identifiers, the value to report); it is read from your own
+firmware, lives in the ignored `mgu22/` folder and is never committed.
+`tools/mgu/ioc_profile.example.json` shows the shape with placeholder zeros.
+
+What was learned, in words:
+
+* **Link.** Same HDLC framing as before, with one difference found on the wire:
+  when `inc-srv` escapes a byte it flips bit 4, not bit 5 (the classic HDLC rule).
+  With the classic rule any frame whose FCS happened to contain a flag byte was
+  lost and the link ended in an endless retransmit loop.
+* **Startup.** After UA, `inc-srv` sends one "start the handshake" message; the IOC
+  answers with its own version and mode. `inc-srv` logs the IOC version, says it is
+  compatible and starts serving its unix socket. A second message then reports
+  the supervisory/watchdog state and expects a short acknowledgement.
+* **Services.** Each `ioc-abstraction` service (lifecycle, network management,
+  environment, watchdog, illumination...) opens a channel and then reads its
+  attributes one by one with a three-byte message: channel, function id, attribute
+  index. The reply is the same three bytes followed by the value, big-endian, whose
+  size depends on the attribute (1, 4 or 8 bytes). Replying with eight value bytes
+  satisfies every reader, because each one takes only what it needs.
+* **Lifecycle.** The IOLifecycle service reads fourteen attributes. One is the
+  power state (PWF), validated against a short list of legal values; one is the
+  wake-up reason. After they are answered, `ioc-abstraction` registers IOLifecycle
+  and the NSM logs "IOLifecycleProxy is AVAILABLE", reads the wake-up reason and
+  receives the PWF (it prints the state name for the reported value). Services
+  whose attributes are all answered with zero still register after five tries.
+
+Result so far (verified from the DLT logs, not yet on screen):
+
+* the link stays up indefinitely (no retransmits, thousands of frames);
+* IOLifecycle, IONetwork, NetworkManagementService, DisplayControl, BacklightControl
+  and the other IOC services are registered; the NSM sees IOLifecycle and
+  NetworkManagementCanFull;
+* **the NSM still enters SHUTDOWN_MODE at startup.** Its lifecycle state machine
+  evaluates the power state once, as soon as the wake-up reason is known, and at that
+  instant its own PWF variable is still the initial "invalid" value; the real value
+  arrives through the attribute subscription about a tenth of a second later, too late
+  (the shutdown flag is latched). Still unavailable to the NSM: VehicleCondition,
+  Vehicle2, NSCPowerCtrl, network management Eth/CAN, CC, TASU, TimeManager.
+
+So the emulated IOC is necessary and works at link and service level, but it does not
+by itself keep the node alive. Nothing was verified on screen, so `catalog.py` and the
+navigation daemons in `guest_boot.sh` are unchanged.
