@@ -1,5 +1,5 @@
 """Execução de um ambiente: renderizador (glhost) + QEMU + console serial + canais (shell, dados) + CAN/GPS/SSH."""
-import os, sys, time, json, shlex, hashlib, socket, select, subprocess, threading, signal, mmap, struct, zlib, collections
+import os, sys, time, json, shlex, hashlib, socket, select, subprocess, threading, signal, mmap, struct, zlib, collections, re, queue
 from . import mapsvc, catalog, ipc, hostos
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,6 +17,8 @@ CPU = 'cortex-a15,cntfrq=6144000,has_el3=off,has_el2=off'
 # bits forçados na leitura do banco de registradores da placa: 0x4a008f00 e 0x4a004400 = CLKACTIVITY (a inicialização esperava 12 milhões de voltas, ~9,5 s, por cada um)
 SETBITS = '0x4a096804=2,0x4809a130=0x26,0x4a008f00=0x100,0x4a004400=0x100'
 # núcleos do OMAP5 emulados (1 ou 2). Com 2, cada vCPU roda numa thread do Mac (MTTCG) e o QNX (procnto-smp) distribui HMI e serviços entre eles.
+# segundos sem o HMI cair antes de o boot ser dado como pronto (e o snapshot ser tirado); o HMI do iDrive 5 sob CPU disputada cai na carga inicial e o boot.sh o sobe de novo
+HMI_CALM_S = float(os.environ.get('IDEMU_HMI_CALM', '40'))
 SMP = max(1, min(2, int(os.environ.get('IDEMU_SMP', '1') or 1)))
 QEMU_ARM = os.environ.get('IDEMU_QEMU_ARM') or os.path.join(BIN, 'qemu-system-arm' + EXE)
 GLHOST = os.path.join(BIN, 'glhost' + EXE)
@@ -136,6 +138,7 @@ class Runtime:
         self._cmd_lock = threading.Lock(); self.fps_t = collections.deque(maxlen=400); self._life = threading.Lock()
         self.stop_ev = threading.Event(); self.marks = {}
         self.snap_dir = os.path.join(env_dir, 'snapshot'); self.qmp = None; self.boot_kind = None; self.cpu_pct = 100.0
+        self.hmi_restarts = 0; self.hmi_last_exit = None; self._pulses = None     # reinícios do HMI (HmiMain3D caiu e o boot.sh o subiu de novo); fila ordenada de pulsos de tecla
 
     # ---------- ciclo de vida ----------
     # ---------- boot rápido (snapshot) ----------
@@ -335,6 +338,11 @@ class Runtime:
         stage_pct = {'services': 35, 'hmi': 48, 'up': 55}
         hmi_t = [None]; hmi_seq = [0]; last_fs = [0]; last_chg = [time.time()]
         def scan(out):
+            n = len(re.findall(r'IDEMU_HMI_EXIT \d+', out))
+            if n:       # o HMI caiu (o boot.sh o sobe de novo em 3 s): o que já foi desenhado não vale como "pronto", e um snapshot não pode ser tirado de um HMI que ainda está caindo
+                self.hmi_restarts += n; self.hmi_last_exit = time.time()
+                hmi_t[0] = time.time(); hmi_seq[0] = self.frame_seq(); last_chg[0] = time.time()
+                self.con.append('[idemu] HMI encerrou %d vez(es) (total %d); aguardando ele se estabilizar' % (n, self.hmi_restarts))
             for k, v in stage_pct.items():
                 if 'IDEMU_STAGE ' + k in out:
                     self.pct = max(self.pct, v); self._mark('stage_' + k)
@@ -354,7 +362,8 @@ class Runtime:
             if fs != last_fs[0]: last_fs[0] = fs; last_chg[0] = time.time()
             # pronto = a tela inicial já foi desenhada (>= 5 quadros novos) e a imagem estabilizou (tela estática não gera quadros)
             settled = fs >= hmi_seq[0] + 5 and time.time() - last_chg[0] > 3
-            if not ready and hmi_t[0] and (fs > hmi_seq[0] + 12 or settled or (fs > hmi_seq[0] and time.time() - hmi_t[0] > 100)):
+            calm = self.hmi_last_exit is None or time.time() - self.hmi_last_exit > HMI_CALM_S
+            if not ready and hmi_t[0] and calm and (fs > hmi_seq[0] + 12 or settled or (fs > hmi_seq[0] and time.time() - hmi_t[0] > 100)):
                 ready = True; self._mark('ready')
                 if record:
                     self.step = 'Salvando para o próximo boot ser rápido'; self.pct = 92
@@ -580,7 +589,7 @@ class Runtime:
         return {'state': self.state, 'env': self.id, 'uptime_s': round(time.time() - self.t0, 1) if self.t0 and self.state != 'stopped' else 0,
                 'boot_step': self.step, 'boot_pct': self.pct,
                 'ports': {'ssh': net.get('ssh_port'), 'can': net.get('can_port'), 'gps': net.get('gps_port')},
-                'frame_seq': self.frame_seq(), 'fps': self._fps(), 'error': self.err, 'boot_kind': self.boot_kind, 'marks': self.marks}
+                'frame_seq': self.frame_seq(), 'fps': self._fps(), 'error': self.err, 'boot_kind': self.boot_kind, 'marks': self.marks, 'hmi_restarts': self.hmi_restarts}
 
     def _fps(self):
         now = time.time(); ft = self.fps_t
@@ -648,6 +657,19 @@ class Runtime:
             ipc.dgram_send(self._insock, ipc.addr(self.ctl, 'input.sock'), line.encode())
 
     def key(self, code, val): self.send_cmd('1 %d %d' % (code, val))
+    def pulse(self, code, hold=0.08):
+        """Aperta e solta uma tecla sem prender quem chamou: os pulsos saem em ordem por um só thread, então dois seguidos não se sobrepõem (aperta, solta, aperta, solta)."""
+        with self._cmd_lock:
+            if self._pulses is None:
+                self._pulses = queue.Queue(); threading.Thread(target=self._pulse_loop, daemon=True).start()
+        self._pulses.put((code, hold))
+    def _pulse_loop(self):
+        while not self.stop_ev.is_set():
+            try: code, hold = self._pulses.get(timeout=1.0)
+            except queue.Empty: continue
+            self.key(code, 1)
+            self.stop_ev.wait(hold)
+            self.key(code, 0)
     def touch(self, x, y, down, move=False):
         """Toque na tela do CID (iDrive 5/6): x, y na resolução do display. O guest monta um CTouchData (estado 1 toca, 2 move, 3 solta)."""
         st = 2 if move else (1 if down else 3)

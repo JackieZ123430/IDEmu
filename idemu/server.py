@@ -725,7 +725,9 @@ class H(BaseHTTPRequestHandler):
             if path == 'input/tilt':
                 code = {'up': 9, 'down': 10, 'left': 11, 'right': 12}.get(d.get('dir'))
                 if not code: raise ApiError('direção inválida')
-                rt.key(code, 1); time.sleep(0.08); rt.key(code, 0); return {'ok': True}
+                if hasattr(rt, 'pulse'): rt.pulse(code)      # sem dormir aqui: a fila de entrada do navegador é serial e cada inclinação segurava as seguintes por 80 ms
+                else: rt.key(code, 1); time.sleep(0.08); rt.key(code, 0)
+                return {'ok': True}
             if path == 'input/click':
                 if not hasattr(rt, 'touch'): raise ApiError('toque no display ainda não é suportado pela camada de entrada do guest', 501)
                 rt.touch(int(d['x']), int(d['y']), bool(d.get('down')), bool(d.get('move'))); return {'ok': True}
