@@ -185,3 +185,31 @@ boot script yet for that reason.
 **Test result.** `test_servicebroker_commands` passes in isolation on the base
 commit and on this branch (3 of 3 runs each). It timed out once in the full suite,
 so it is load-sensitive, not caused by these changes.
+
+## Sixth round: where the power state really comes from (IOC link)
+
+The PWF/IOLifecycle values that keep the NodeStateManager from shutting the node
+down are published over SOME/IP by `ioc-abstraction`. That daemon is only a
+translator: it talks to `inc-srv` through a local unix socket
+(`/var/run/inc-server/inc-server.socket`), and `inc-srv` talks to the IOC (the
+vehicle-side microcontroller) over a serial port, `/dev/uart-ioc`. In the
+emulator there is no IOC, so `ioc-abstraction` loops on "socket error" and nothing
+publishes a power state.
+
+What is established (probe: `src/mgu22/ioc_hdlc_probe.c`, run in the guest with
+`inc-srv --serial=<pty slave>`):
+
+* The serial link is HDLC-style framing: flag 0x7e, byte stuffing with 0x7d,
+  address 1, a 16-bit FCS (the X.25 CRC, low byte first), modulo-8 sequence numbers.
+* `inc-srv` opens the link with SABM. Answering UA brings the link up, and it then
+  starts sending I-frames; the probe acknowledges them with RR.
+
+What is missing is the layer above: the IOC side of the INC messages (version
+and service handshake, then the lifecycle service reporting a valid power state,
+the vehicle-condition and network-management services the NSM also waits for).
+That is a protocol to be worked out from `inc-srv` and `libinc_client`, then
+served by an emulated IOC attached to a second QEMU serial port, in the same way
+the iDrive 6 V850 is. It is a separate piece of work and was not started beyond
+the link layer. Until it exists the HMI cannot be kept alive past about three
+minutes, so media and the navigation splash cannot be checked on screen with
+the node staying up.
