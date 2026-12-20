@@ -306,3 +306,12 @@ a cada segundo o `Car7Feeder` (iniciado por `Mgu7Runtime._start_car_feed`) seria
 * `tools/mgu/ext4ls.py` não lia arquivos com indireção dupla (acima de ~4 MB com blocos de 4 KB): o `someip-interfaces.json` (4,8 MB) saía truncado, com zeros no fim. Corrigido.
 * Para testar sem refazer a imagem: o carimbo (`mgu7/stamp`) de uma árvore diferente faz `image_ready()` dar falso; um script local pode trocar `mgu7.image_ready` por `lambda: True` só para o teste.
 
+
+### iDrive 7: onde o HMI consome os campos do carro, 2026-12-20
+Medido no `HmiMain3D` do HU (símbolos do binário) e no emulador, na segunda rodada:
+* **Quem consome:** velocidade (`CarSpeed2`) → `CDevCarVehicleState` (bloqueio por velocidade, "speedlock"), `CDevCarPersonalisation`, `CDevTpmStatus`, `CCombustionStatus`, `CDevCarTrailerMode`; freio de mão → `CDevCarVehicleState` (`HandBrakeActive/GearboxP/GearboxN`, regras `SPEEDLOCK_CAR_STANDSTILL_handbrake[_and/or_gearbox_p]`);
+  tanque/autonomia (`RangeTankStatus`) → `CDevCarOnBoardComputer`. Odometria, temperatura externa e marcha não têm consumidor nos serviços já oferecidos.
+* **Telas abertas (CAR → Driving information → Journey data; CAR → Vehicle status):** *Journey data* mostra só o gráfico de consumo vazio (e o texto "Values since Start of journey (%0)" sem preencher): vem de outro serviço, não do tanque/autonomia. *Vehicle status* tem só *Check Control* e *Service requirements*. Autonomia, velocidade e quilometragem **não aparecem em nenhuma dessas telas**; com o valor enviado (`set statusRangeTankStatus` confirmado no log do fakesvc) nada mudou. O bloqueio por velocidade (teclado/vídeo) não foi exercitado.
+* **Conclusão:** os campos chegam ao HMI, mas nenhum efeito visível foi demonstrado; o nível `can` do iDrive 7 segue `none`. O próximo passo é exercitar o *speedlock* (algo que só abre parado) ou oferecer os serviços de consumo/viagem, o que exige refazer a imagem.
+* **Como navegar (para quem repetir):** o toque em coordenadas de tela cai em outro lugar e o HMI atrasa 10–30 s por entrada. Rotor + `tilt left` + PUSH funcionam: do início, `tilt left` leva ao menu lateral, `rotor +1` passa de COM a CAR, PUSH abre. Espere ~20 s entre passos.
+* **Armadilha:** não rode `grep` pesado (binário de 170 MB, `grep -r` em `/mnt/dataro`) pelo console do guest: ele trava o shell e o `Car7Feeder` (que usa o mesmo console) enfileira atrás. Extraia o binário no Mac (`ext4ls cat`) e use `strings` lá.
