@@ -294,3 +294,15 @@ Cuidado ao depurar: `echo ... > /run/fakesvc.ctl` **trava o shell** do guest qua
 tipos de cada campo). Campos que valem tentar: `TPMS.statusTyrePressure`/`statusTyreTemperature` (4 × UInt16), `CDS.statusGearIndicator`, `statusEngineSpeed2`, `statusHandBrake`,
 `statusEngineTemperature`, `KombiIF.timeDateUTC`. Falta saber a escala e em que tela do HMI aparecem (o toque na tela central depende da codificação, e as setas do controlador não
 saíram do cartão MEDIA no teste). Obtenha o JSON com `ssh ... cat /etc/oap/someip/someip-interfaces.json` (o leitor `ext4ls.py` devolve zeros no fim desse arquivo).
+
+## CAN simulado → HMI do iDrive 7 (tela central), 2026-12-19
+`idemu/car7.py` leva sinais da aba CAN (`vehicle_speed`, `engine_rpm`, `coolant_temp`, `parking_brake`, cintos, pressões, `fuel_level`, `fuel_consumption`, `odometer`) ao HMI pelo FIFO do `idemu-fakesvc`:
+a cada segundo o `Car7Feeder` (iniciado por `Mgu7Runtime._start_car_feed`) serializa os campos que mudaram e manda `set <campo> <hex>` pelo console do guest (`printf ... 1<>/run/fakesvc.ctl`; `>` travaria o shell se o fakesvc não existisse). Campos: `statusCarSpeed2`,
+`statusEngineSpeed2`, `statusEngineTemperature`, `statusHandBrake`, `statusBeltContacts2`, `statusTyrePressure`, `statusRangeTankStatus`; todos já estão em `FAKE_SERVICES`, então a imagem não muda.
+* **Medido (boot a frio, idrive-7-tela-central):** o fakesvc aplica os `set` (`[fs] set statusCarSpeed2 (2 bytes)`, `statusRangeTankStatus (10 bytes)` no `/tmp/fakesvc.log`). O HMI assina (`subscribe ... evento`) a velocidade (`b519` 0x8008), o freio de mão (`b513` 0x8024)
+  e o tanque/autonomia (`b51b` 0x801d); **não** assina rotação, temperatura do motor, cintos nem pressão dos pneus (esses campos são enviados mesmo assim, sem efeito).
+* **Não medido:** nenhum efeito visível na tela. A escala dos valores (velocidade ×100, temperatura +48, pressão em kPa, litros no tanque) é a mais provável, mas não foi conferida; a tela ficou lenta e não cheguei ao menu CAR. Temperatura externa, marcha e portas não têm campo nos serviços já oferecidos
+  (a velocidade externa e as portas devem estar nos serviços que o `FAKE_SERVICES` ainda não inclui).
+* `tools/mgu/ext4ls.py` não lia arquivos com indireção dupla (acima de ~4 MB com blocos de 4 KB): o `someip-interfaces.json` (4,8 MB) saía truncado, com zeros no fim. Corrigido.
+* Para testar sem refazer a imagem: o carimbo (`mgu7/stamp`) de uma árvore diferente faz `image_ready()` dar falso; um script local pode trocar `mgu7.image_ready` por `lambda: True` só para o teste.
+

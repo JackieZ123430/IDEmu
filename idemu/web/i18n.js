@@ -1100,6 +1100,7 @@ window.IDE = window.IDE || {};
     ['telegrama curto demais (mínimo 12 bytes)', 'telegram too short (minimum 12 bytes)'],
     ['arquivos do usuário só existem para o CIC', 'user files only exist for the CIC'],
     ['O CAN simulado só alimenta o cluster virtual; o HMI não o recebe', 'The simulated CAN only feeds the virtual cluster; the HMI does not receive it'],
+    ['Só o relógio chega ao HMI. Velocidade, freio de mão, nível de combustível, autonomia e quilometragem já são enviados aos serviços do HMI (tela central), que os aceita, mas nenhum efeito visível foi encontrado ainda', 'Only the clock reaches the HMI. Speed, handbrake, fuel level, range and mileage are already sent to the HMI services (center screen), which accepts them, but no visible effect has been found yet'],
     ['Painel virtual e HUD pelo CAN e pelo GPS simulados do IDEmu (aba Cluster e HUD); o HMI não os recebe nem manda conteúdo ao painel', "Virtual cluster and HUD from IDEmu's simulated CAN and GPS (Cluster and HUD tab); the HMI neither receives them nor sends content to the cluster"],
     ['No HMI só chegam o relógio e a temperatura; o resto do CAN simulado só alimenta o cluster virtual', 'Only the clock and temperature reach the HMI; the rest of the simulated CAN only feeds the virtual cluster'],
     ['Sem mapa; o GPS simulado só alimenta o cluster virtual', 'No map; the simulated GPS only feeds the virtual cluster'],
