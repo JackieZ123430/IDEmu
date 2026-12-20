@@ -348,6 +348,7 @@ class V850Tests(unittest.TestCase):
         self.assertTrue(all(b <= 15 for b in car.status_for(0x05, 0, 0x21f)))     # o HMI rejeita > 15
         self.assertEqual(car.status_for(0x05, 0, 0x224), struct.pack('>HBBBB', 1, 1, 1, 1, 1))
         self.assertEqual(car.status_for(0x05, 0, 0xc02), struct.pack('>HHHH', 24, 25, 26, 27))   # bar*10: a tela mostra raw/10
+        self.assertEqual(car.status_for(0x05, 0, 0xc09), struct.pack('>HHHH', *[(FakeCan.vals.get('outside_temp') or 20) + 55] * 4))
         self.assertEqual(car.status_for(0x05, 0, 0xc18)[0], 0xfd)   # 1o byte 0xfd/0xfe abre o gate de CDevCarTpmMeasurementsImpl::update
         FakeCan.vals['gear_position'] = 3
         self.assertEqual(car.status_for(0x05, 0, 0x22c), b'\x00')

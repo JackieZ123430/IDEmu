@@ -582,6 +582,11 @@ class MostCar(object):
             if fkt == 0xc18:                       # CTyreState: 9 x u8, enum, u16 ... (tamanho exato por confirmar; o excedente e ignorado). O 1o byte alimenta CDevCarTpmStatusImpl::updateStatus (0xd98d5c):
                                                    # 0xfd -> estado interno 1, 0xfe -> 2 (os unicos que o gate de CDevCarTpmMeasurementsImpl (0xd9a9b4 via IDevCarTpmStatus slot 0x1c) aceita; <=0x64 e 0xff -> 0 e as pressoes viram 0xfffe).
                 return bytes((0xfd,)) + bytes(23)
+            if fkt == 0xc09:                       # CTyreTemperature: 4 x u16 (decoder 0x2464600); raw = graus C + 40 (raw 0 mostra -40 C na tela)
+                t = int(round(self._sig('outside_temp') or 20)) + 15    # sem sensor de pneu no CAN virtual: ambiente + 15 C de aquecimento
+                return _st.pack('>HHHH', *(max(0, min(0xFFFF, t + 40)),) * 4)
+            if fkt in (0xcfa, 0xcfb, 0xcfc, 0xcfd):    # CTargetTyrePressure & cia: 4 x u16, mesma escala de 0xC02 (hipotese: bar*10)
+                return _st.pack('>HHHH', 24, 24, 24, 24)
             if fkt == 0xc02:                       # CTyrePressure: 4 x u16 (FL, FR, RL, RR) raw = bar*10 (o iDrive 6 mostra raw/10 'bar' no teste: 24 -> 2.4)
                 v = [max(0, min(0xFFFF, int(round(self._sig(n) * 10)))) for n in
                      ('tire_pressure_fl', 'tire_pressure_fr', 'tire_pressure_rl', 'tire_pressure_rr')]
