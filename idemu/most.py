@@ -579,8 +579,11 @@ class MostCar(object):
             if fkt == 0xc01:                       # CTyresStatus: u8 | u8<=15 | u8 | u8 | u8. CDevCarTpmStatusImpl so considera o RDC ativo se o 3o byte (b2) & 0xfc for um dos codigos
                                                    # 0x20/0x60/0x80/0xa0/0xa8/0xb0/0xb8/0xe0/0xe8 e o 4o (b3) != 0xff (senao o painel mostra "Controle da pressao dos pneus inoperante").
                 return bytes((0, 0, 0xa0, 0x80, 0))   # semantica de 0xa0 por hipotese (RDC ativo); o temporizador de 'sem dados' do TPM e neutralizado no guest (src/shim/hook.c)
-            if fkt == 0xc02:                       # CTyrePressure: 4 x u16 (FL, FR, RL, RR) em kPa (hipótese)
-                v = [max(0, min(0xFFFF, int(round(self._sig(n) * 100)))) for n in
+            if fkt == 0xc18:                       # CTyreState: 9 x u8, enum, u16 ... (tamanho exato por confirmar; o excedente e ignorado). O 1o byte alimenta CDevCarTpmStatusImpl::updateStatus (0xd98d5c):
+                                                   # 0xfd -> estado interno 1, 0xfe -> 2 (os unicos que o gate de CDevCarTpmMeasurementsImpl (0xd9a9b4 via IDevCarTpmStatus slot 0x1c) aceita; <=0x64 e 0xff -> 0 e as pressoes viram 0xfffe).
+                return bytes((0xfd,)) + bytes(23)
+            if fkt == 0xc02:                       # CTyrePressure: 4 x u16 (FL, FR, RL, RR) raw = bar*10 (o iDrive 6 mostra raw/10 'bar' no teste: 24 -> 2.4)
+                v = [max(0, min(0xFFFF, int(round(self._sig(n) * 10)))) for n in
                      ('tire_pressure_fl', 'tire_pressure_fr', 'tire_pressure_rl', 'tire_pressure_rr')]
                 return _st.pack('>HHHH', *v)
         if (fblock, inst) == self.POWER and fkt == 0xc10:   # CSyncMarker: 4 bytes; bit 4 do 4o byte = "chave no carro" (CDevApplicationAvailability::onSyncMarkerStatus -> bKeyInCar)
