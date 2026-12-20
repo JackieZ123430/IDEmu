@@ -39,6 +39,18 @@ class CompareTest(unittest.TestCase):
         self.assertFalse(S.compare(a, b)[0])
 
 
+class MaskTest(unittest.TestCase):
+    def test_mask_ignores_live_region(self):
+        a = img(lambda x, y: (60, 60, 90))
+        b = img(lambda x, y: (250, 250, 250) if (x > 220 and y < 100) else (60, 60, 90))
+        self.assertFalse(S.compare(a, b, max_bad_frac=0.0)[0])
+        self.assertTrue(S.compare(a, b, max_bad_frac=0.0, mask=[[0.6, 0.0, 1.0, 0.95]])[0])
+
+    def test_default_scenes_are_self_contained(self):
+        for sc in S.DEFAULT_SCENES:
+            self.assertEqual(sc['steps'][:len(S.HOME)], S.HOME)
+
+
 class Fake(BaseHTTPRequestHandler):
     log = []
     png = None
@@ -78,3 +90,9 @@ class EndToEndTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BlankTest(unittest.TestCase):
+    def test_blank_detection(self):
+        self.assertTrue(S.is_blank(img(lambda x, y: (0, 0, 0))))
+        self.assertFalse(S.is_blank(img(lambda x, y: (60, 60, 90))))

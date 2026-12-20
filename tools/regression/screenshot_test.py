@@ -15,8 +15,8 @@ tools/regression/refs/ is git-ignored in case you point --refs there).
 
 Scenes (--scenes file.json to override; a list of {"name", "steps"}); steps are
   {"key": 1}  {"rotor": 3}  {"tilt": "up|down|left|right"}  {"wait": 1.5}
-Key codes: 1 MENU, 2 BACK, 3 OPTION, 4 MEDIA, 5 MAP, 6 COM, 7 NAV. The built-in "checkcontrol" path is a best-effort guess for iDrive 6
-(MENU, then rotor to "My Vehicle" and in): adjust it for your environment with --scenes and verify it once with --update.
+Key codes: 1 MENU, 2 BACK, 3 OPTION, 4 MEDIA, 5 MAP, 6 COM, 7 NAV. Key 8 is the controller press. The built-in
+"checkcontrol" path was verified on f30-bmw (iDrive 6, pt-BR menus); other generations/languages need their own --scenes file.
 Exit: 0 all match, 1 mismatch, 2 setup/API error.
 """
 import argparse
@@ -30,10 +30,16 @@ import urllib.error
 import urllib.request
 import zlib
 
+# {"home": true} = canonical start: MEDIA, 6 x BACK, rotor to the first tile. The HMI remembers focus and the zoom of the home strip, so every
+# scene must begin from the same place or the same steps give different screens. "mask" lists [x0, y0, x1, y1] fractions of the screen that are
+# ignored (live content): here the Navegacao tile, a live map that is sometimes still black when the screenshot is taken.
+HOME = [{'key': 4}, {'wait': 2}] + [{'key': 2}] * 6 + [{'wait': 2}, {'rotor': -8}, {'wait': 1.5}]
+MAP_TILE = [0.62, 0.08, 0.95, 0.97]
 DEFAULT_SCENES = [
-    {'name': 'home', 'steps': [{'key': 2}, {'key': 2}, {'key': 1}, {'wait': 1.5}]},
-    {'name': 'checkcontrol', 'steps': [{'key': 1}, {'wait': 1}, {'rotor': 4}, {'tilt': 'down'}, {'wait': 1}, {'rotor': 2}, {'tilt': 'down'}, {'wait': 2}]},
-    {'name': 'media', 'steps': [{'key': 2}, {'key': 2}, {'key': 4}, {'wait': 2}]},
+    {'name': 'home', 'mask': [MAP_TILE], 'steps': HOME},
+    # home -> rotor to "Meu Veiculo" (tile 5) -> press -> "Status do veiculo" (4th entry; the list remembers its focus, so go to the top first: lists clamp) -> press = Check Control. Verified on f30-bmw (iDrive 6, pt-BR).
+    {'name': 'checkcontrol', 'steps': HOME + [{'rotor': 4}, {'wait': 1}, {'key': 8}, {'wait': 2}, {'rotor': -15}, {'wait': 1}, {'rotor': 3}, {'wait': 1}, {'key': 8}, {'wait': 2.5}]},
+    {'name': 'media', 'steps': HOME + [{'key': 4}, {'wait': 2}]},
 ]
 
 
@@ -86,7 +92,7 @@ def encode_png(w, h, rgb):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
 
 
-def grid(img, cells=(48, 27)):
+def grid(img, cells=(48, 27), mask=()):
     """Mean luma per cell of a cells[0] x cells[1] grid: the comparison runs on these, which absorbs noise and 1-px shifts."""
     w, h, ch, px = img
     gx, gy = cells; sums = [0] * (gx * gy); cnt = [0] * (gx * gy)
@@ -97,16 +103,28 @@ def grid(img, cells=(48, 27)):
             i = base + x * ch
             l = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) // 10 if ch >= 3 else px[i]
             c = cy * gx + min(gx - 1, x * gx // w); sums[c] += l; cnt[c] += 1
-    return [s / n if n else 0 for s, n in zip(sums, cnt)]
+    out = [s / n if n else 0 for s, n in zip(sums, cnt)]
+    for (x0, y0, x1, y1) in mask:                      # masked cells are forced to 0 so they never differ
+        for cy in range(gy):
+            for cx in range(gx):
+                if x0 <= (cx + .5) / gx <= x1 and y0 <= (cy + .5) / gy <= y1: out[cy * gx + cx] = 0
+    return out
 
 
-def compare(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.03):
+def is_blank(png, thresh=6, frac=0.002):
+    """True if (almost) every pixel is black: the HMI has not drawn yet (or the renderer is dead). Never store or compare such a frame."""
+    w, h, ch, px = decode_png(png)
+    g = grid((w, h, ch, px), (48, 27))
+    return sum(1 for v in g if v > thresh) / len(g) <= frac
+
+
+def compare(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.03, mask=()):
     """Tolerant diff. A cell is "different" if its mean luma moved by more than cell_tol (0-255). The screens match when
     at most max_bad_frac of the cells differ. Different sizes never match. Returns (ok, bad_fraction, max_delta)."""
     a, b = decode_png(ref_png), decode_png(new_png)
     if (a[0], a[1]) != (b[0], b[1]):
         return False, 1.0, 255.0
-    ga, gb = grid(a), grid(b)
+    ga, gb = grid(a, mask=mask), grid(b, mask=mask)
     d = [abs(x - y) for x, y in zip(ga, gb)]
     bad = sum(1 for v in d if v > cell_tol) / len(d)
     return bad <= max_bad_frac, bad, max(d)
@@ -131,6 +149,9 @@ class Api:
         elif 'rotor' in s: self.call('input/rotor', {'delta': int(s['rotor'])})
         elif 'tilt' in s: self.call('input/tilt', {'dir': s['tilt']})
         elif 'wait' in s: time.sleep(float(s['wait'])); return
+        elif s.get('home'):
+            for h in HOME: self.step(h)
+            return
         else: raise ValueError('unknown step %r' % (s,))
         time.sleep(0.15)
 
@@ -150,13 +171,27 @@ class Api:
             time.sleep(2)
         raise TimeoutError('environment did not reach "running" within %ds' % timeout)
 
-    def screen(self, tries=20):
-        for _ in range(tries):
-            try: return self.call('run/screen.png', raw=True)
+    def stable_screen(self, timeout=12, cell_tol=12.0):
+        """Screenshot once two grabs 0.7 s apart agree (animations done); the last one after `timeout` s anyway."""
+        prev = self.screen(); t0 = time.time()
+        while time.time() - t0 < timeout:
+            time.sleep(0.7); cur = self.screen()
+            if compare(prev, cur, cell_tol, 0.0)[0]: return cur
+            prev = cur
+        return prev
+
+    def screen(self, timeout=30):
+        """A non-blank screenshot; waits up to `timeout` s for the HMI to draw something."""
+        t0 = time.time()
+        while True:
+            try:
+                png = self.call('run/screen.png', raw=True)
+                if not is_blank(png): return png
             except urllib.error.HTTPError as e:
                 if e.code != 404: raise
-                time.sleep(0.5)
-        raise RuntimeError('no screen image')
+            if time.time() - t0 > timeout:
+                raise RuntimeError('the screen stayed black for %ds (HMI not drawing; check the environment, logs/renderer.log)' % timeout)
+            time.sleep(0.5)
 
 
 def wait_server(api, timeout=30):
@@ -199,10 +234,10 @@ def main(argv=None):
         time.sleep(a.settle)
         for sc in scenes:
             for s in sc['steps']: api.step(s)
-            png = api.screen(); ref = os.path.join(refs, sc['name'] + '.png')
+            png = api.stable_screen(cell_tol=a.cell_tol); ref = os.path.join(refs, sc['name'] + '.png')
             if a.update or not os.path.exists(ref):
                 open(ref, 'wb').write(png); print('STORED  %s -> %s' % (sc['name'], ref)); continue
-            ok, bad, mx = compare(open(ref, 'rb').read(), png, a.cell_tol, a.max_bad)
+            ok, bad, mx = compare(open(ref, 'rb').read(), png, a.cell_tol, a.max_bad, sc.get('mask', ()))
             print('%s  %-14s different cells %.1f%% (max luma delta %.0f)' % ('PASS' if ok else 'FAIL', sc['name'], bad * 100, mx))
             if not ok:
                 rc = 1; fail = os.path.join(refs, sc['name'] + '.FAILED.png'); open(fail, 'wb').write(png)
