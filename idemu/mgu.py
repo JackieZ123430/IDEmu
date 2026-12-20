@@ -17,7 +17,7 @@ MB = 12288
 USBFAKE = ('libusb-1.0.so.0', 'libudev.so.1')
 GUEST_BASE = 0x40000000; INITRD_AT = 0x240000000
 SHM = '/idemu_ram'
-GUEST_FILES = ('libcod.so.0', 'coding.tab', 'libEGL.so.1', 'libGLESv2.so.2', 'idemuwl', 'idemuinput', 'idemuusb', 'libusb-1.0.so.0', 'libudev.so.1', 'libidemuhmi.so')
+GUEST_FILES = ('libcod.so.0', 'coding.tab', 'libEGL.so.1', 'libGLESv2.so.2', 'idemuwl', 'idemuinput', 'idemuusb', 'idemusysd', 'libusb-1.0.so.0', 'libudev.so.1', 'libidemuhmi.so')
 BUILD_STEPS = [('kernel e raiz', 10, 'Lendo o kernel e o sistema'), ('IVI e EXT', 25, 'Lendo o contêiner IVI com o HMI'), ('cpio', 55, 'Preparando os arquivos'),
                ('dados da marca', 75, 'Lendo os dados da marca e do carro'), ('juntando', 90, 'Juntando a imagem')]
 IS_WIN = ipc.IS_WIN

@@ -114,3 +114,43 @@ Nothing found proves the cause; this is a ranked list of what the code allows. T
 
 What to ask the reporter for: `renderer.log` (look for `canal novo`, `QEMU pid`, `varredura completa`, `QueryWorkingSetEx falhou`) and the guest console log.
 `mediaonoff` is unrelated: it is not started at boot at all.
+
+## Fourth round: resolution (backend fixed, no patching)
+
+The earlier rounds tried to patch `mediaonoff`. That was the wrong route. The two
+unmet conditions were real dependencies on other firmware daemons, and starting
+those daemons clears both of them with the unmodified binaries.
+
+**"HDD partitions not ready".** The check ends in the encoded-data manager, which
+reports ready only when four CommonAPI services are available: the secure KVS
+writer, the secure KVS reader, Keystore and Grim. The firmware daemons
+`keystored`, `skvsd` and `grim-daemon` provide them. `grim-daemon` exits unless
+the directory `/run/qseecomd` exists, so the boot script creates it.
+
+**"Lifecycle clients not connected".** 36 `MediaOperatingState` instances must
+connect. `mediaengine`, `mediaindexer` and `hdcpmanager` (the last instance,
+needs `-c /etc/mediaconfig/hdcpmanager_config_hu.xml -i HDCP`) provide them, next
+to `mediaapp` which already ran. `NodeStateManagerFRONT` supplies the NSM bit
+and must be up before `mediaonoff`.
+
+**systemd.** `mediaonoff` talks to `org.freedesktop.systemd1` on the system bus.
+`src/mgu22/idemusysd.c` is a small fake written from the public D-Bus API: it
+answers Introspect, Subscribe, Start/Stop/Restart and emits `JobRemoved`.
+
+**Measured (clean boot of `idrive-8-g70` with `IDEMU_MGU_USB=1 IDEMU_MGU_DLT=1`).**
+The state mask reaches the full value, all 36 clients connect (36 of 36), the
+engine logs the change to FULLY_OPERABLE for every instance and sets the NSM
+state with reason STARTUP. The process stays alive and does not spin. The fake
+USB stick is announced and mounted by `idemuusb`, and the HMI's USB client
+reacts to it.
+
+**Not verified.** Nothing media-related shows on screen. After a touch wake-up
+the HMI stays on its main-menu / "starting navigation system" screen, selecting
+the music tab only highlights it, and the baseline boot without the media stack
+shows the same navigation message. So `idemu/catalog.py` is unchanged. The
+remaining question is what the HMI waits for beyond media (navigation), not the
+USB stall. The display also goes black after idle until touched.
+
+Note for anyone running two environments: the guest console log is shared, so
+an orphaned QEMU from an earlier run corrupts it and the ssh bridge then
+reports "o guest não respondeu". Stop old runs first.

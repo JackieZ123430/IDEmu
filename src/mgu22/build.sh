@@ -22,6 +22,8 @@ clang $CF -c idemuinput.c -o $OUT/idemuinput.o
 $EX -o $OUT/idemuinput $OUT/crt.o $OUT/idemuinput.o $L -l:libc.so.6
 clang $CF -c idemuusb.c -o $OUT/idemuusb.o
 $EX -o $OUT/idemuusb $OUT/crt.o $OUT/idemuusb.o $L -l:libc.so.6 -l:libdbus-1.so.3
+clang $CF -c idemusysd.c -o $OUT/idemusysd.o
+$EX -o $OUT/idemusysd $OUT/crt.o $OUT/idemusysd.o $L -l:libc.so.6 -l:libdbus-1.so.3
 clang $CF -c usbfake/libusb_fake.c -o $OUT/libusb_fake.o
 $LD -soname libusb-1.0.so.0 -o $OUT/libusb-1.0.so.0 $OUT/libusb_fake.o $L -l:libc.so.6
 clang $CF -c usbfake/libudev_fake.c -o $OUT/libudev_fake.o

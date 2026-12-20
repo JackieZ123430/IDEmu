@@ -48,6 +48,19 @@ daemon pim $H/bin/pim
 daemon telephonymanager $H/bin/telephonymanager
 daemon mediaapp $H/bin/mediaapp -v /etc/mediaconfig/mediaapp_variant_select.xml -i MAPP
 daemon NavController $H/bin/NavController
+if [ $USB = 1 ]; then
+  # Media on/off do firmware (necessario para o HMI liberar a midia): os pares reais que o mediaonoff espera + systemd falso (idemusysd).
+  # HDD_PA vem de Keystore + IOSecureKvs (leitor e escritor) + Grim todos disponiveis; "lifecycle clients" vem dos 36 pares MediaOperatingState
+  # (mediaapp/mediaengine/mediaindexer/hdcpmanager). Ver docs/IDRIVE8-MEDIAONOFF.md.
+  mkdir -p /run/qseecomd /var/opt/ent/share/database /var/opt/ent/share/covers/hu /var/cache/mediaramdisk/external /var/cache/mediaramdisk/persistent /var/cache/mediaramdisk/covers /var/cache/mediaramdisk/online
+  (LD_LIBRARY_PATH=/usr/lib /idemu/idemusysd > /tmp/d_idemusysd.log 2>&1 &)
+  rdaemon partman /usr/bin/partman; rdaemon keystored /usr/bin/keystored; rdaemon skvsd /usr/bin/skvsd; rdaemon grim-daemon /usr/bin/grim-daemon
+  daemon mediaengine $H/bin/mediaengine -c /etc/mediaconfig/mediaengine_config_hu.xml -i MENG
+  daemon mediaindexer $H/bin/mediaindexer -c /etc/mediaconfig/mediaindexer_config_hu.xml -i MIDX
+  daemon hdcpmanager $H/bin/hdcpmanager -c /etc/mediaconfig/hdcpmanager_config_hu.xml -i HDCP
+  sleep 5
+  daemon mediaonoff $H/bin/mediaonoff -c /etc/mediaconfig/mediaonoff_config_hu.xml -i MONO
+fi
 echo IDEMU-HMI-START
 # como o systemd no carro: se o HMI cair, sobe de novo
 (n=0; while :; do
