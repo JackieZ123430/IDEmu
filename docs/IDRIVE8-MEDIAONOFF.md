@@ -149,8 +149,39 @@ the HMI stays on its main-menu / "starting navigation system" screen, selecting
 the music tab only highlights it, and the baseline boot without the media stack
 shows the same navigation message. So `idemu/catalog.py` is unchanged. The
 remaining question is what the HMI waits for beyond media (navigation), not the
-USB stall. The display also goes black after idle until touched.
+USB stall. The black display seen after a few minutes is not an idle screen saver, see the next section.
 
 Note for anyone running two environments: the guest console log is shared, so
 an orphaned QEMU from an earlier run corrupts it and the ssh bridge then
 reports "o guest não respondeu". Stop old runs first.
+
+## Fifth round: why the screen goes black, and the navigation stack
+
+**The node shuts itself down about three minutes after boot.** This is independent
+of media and of navigation: a baseline boot without the media stack does the same.
+The NodeStateManager reads a power state (PWF) that is normally supplied by the
+V850 side (IOLifecycle, VehicleCondition, power control services). Nothing supplies
+it, so it reads INVALID, enters SHUTDOWN_MODE at start, and when its startup timer
+expires it moves the node to ShuttingDown. Applications get suspend, the HMI goes
+black and touch no longer wakes it, and after about 35 failed "prepareShutdown"
+retries (it needs the IOLifecycle and power-control proxies) the NSM exits with
+PrepareShutdownTimeout. So every earlier "black screen" and the failure to see
+media on screen were this, not a media problem. Whatever is checked on screen has
+to be checked inside the first ~170 s, or the IOLifecycle/PWF services need an
+emulation (a CommonAPI provider for the power-state side). That is the real next
+blocker for anything that needs the HMI to stay up.
+
+**Navigation.** `NavController` stays in a "waiting for proxies" state because the
+navigation core services are absent. The core is a separate set of daemons that
+start in this order: a service broker (it needs the directory
+`/var/run/servicebroker/srv` to exist), a coding step, the positioning service, the
+on/off service, then the GeniviAdapter (the CommonAPI face) and AdasMgu. Started
+by hand in that order with the firmware's own binaries and configs, all of them
+come up and stay alive, the GeniviAdapter registers its CommonAPI services and
+`NavController` logs a proxy becoming available. I could not finish the check on
+screen, because the node had already entered the shutdown above. Not added to the
+boot script yet for that reason.
+
+**Test result.** `test_servicebroker_commands` passes in isolation on the base
+commit and on this branch (3 of 3 runs each). It timed out once in the full suite,
+so it is load-sensitive, not caused by these changes.
