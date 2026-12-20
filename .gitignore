@@ -39,3 +39,16 @@ __pycache__/
 # Pacotes gerados (windows\Package.ps1, linux\package-linux.sh) e o Python embutido do pacote Windows
 /dist/
 /python/
+
+# Backups, scratch files and Android/Gradle build output
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.swp
+/d1.png
+.gradle/
+/android/*/build/
+/android/*/app/build/
+local.properties
+*.apk

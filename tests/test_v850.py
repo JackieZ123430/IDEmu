@@ -63,6 +63,10 @@ class V850Tests(unittest.TestCase):
         self.link = v850.V850Link(self.path, os.path.join(self.dir, 'v850.log'))
         self.link.start()
         self.guest.accept()
+        # accept() volta antes de a thread do link guardar o socket: um quadro enviado nesse intervalo se perdia (sock None)
+        end = time.time() + 5
+        while not self.link.stats['connected'] and time.time() < end:
+            time.sleep(0.01)
 
     def tearDown(self):
         self.link.stop()
