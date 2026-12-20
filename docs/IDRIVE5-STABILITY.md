@@ -28,9 +28,15 @@ Soak with the fix (20 min, `input/rotor`, `input/tilt` and `input/click` at rand
 (5.5 GB to 5.1 GB), glhost RSS 120 to 172 MB. Host load average 1.8 to 25 during the run (other sessions started emulators midway); latency per input: rotor median 53 / p90 84 ms,
 tilt 51 / 79 ms, touch 62 / 94 ms, with rare spikes of 0.5 to 1.1 s under the load peak.
 
-Residual (not fixed): sending `SIGKILL` to a healthy HMI (`slay -s KILL HmiMain3D`) makes the next instance fault once more, at a different `memcpy` call (`memcpy+0xec`, `ref=0x0b21e000`, same address
-both times); the instance after that stays up. So a restart after an unclean exit still costs one extra crash, and a cold boot has not shown it. The caller is not known (no core file, no debugger
-on the host); the next step is a second look at the other shim copy sites in `src/shim/gles.c` (client vertex arrays, `glReadPixels`) and at what the killed instance leaves behind.
+Second over-read (the residual after `SIGKILL`): GL does not pad the last row of an upload or readback, but `glTexSubImage2D`, `glTexImage2D` and `glReadPixels` copied `row*h` bytes with
+`row` rounded up to the unpack/pack alignment, i.e. up to 7 bytes past the end of the guest buffer (and `glReadPixels` wrote that much past the guest's buffer). They now copy
+`row*(h-1)+w*bpp` and zero the padding in the packet. Before this change a `slay -s KILL HmiMain3D` was followed by a second fault at `memcpy+0xec`, `ref=0x0b21e000` (2 of 3 kills);
+after it, 3 kills gave 3 exits (all 137, mine) and no fault, and a 150 s input run (116 inputs) had no misses (host load ~3).
+
+Audited and left alone: `glBufferSubData`/`glBufferData` (size-checked), client vertex arrays (`send_client_attribs` copies `(first+count-1)*stride+elem`, which the GL contract guarantees),
+uniforms, shader source. Known weak spot, not hit so far: `glDrawElements` with client vertex arrays and an element buffer whose data the shim did not record falls back to
+"max index 65535" and would copy 64K vertices from the client pointer.
+glhost's RSS growth (120 to 172 MB in 20 min) was not investigated.
 
 The first cold boot of the day with the committed libs was clean, so the crash is probabilistic, not constant. A `slay -s KILL HmiMain3D` restart also came back clean with the fix.
 

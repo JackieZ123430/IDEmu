@@ -81,7 +81,7 @@ void glTexSubImage2D(u32 target,s32 level,s32 x,s32 y,s32 w,s32 h,u32 fmt,u32 ty
   while(done<h){ s32 r=h-done; u32*p; if(r>rows_per) r=rows_per;
     LOCK(); p=br_begin(OP_TEXSUBIMAGE,9+(row*r+3)/4);
     p[0]=target;p[1]=level;p[2]=x;p[3]=y+done;p[4]=w;p[5]=r;p[6]=fmt;p[7]=type;p[8]=row*r;
-    wcopy(p+9,(const u8*)pix+(u32)row*done,row*r); UNLOCK(); done+=r; }
+    { u32 full=row*r, src=(done+r>=h)?row*(r-1)+w*bpp:full; wcopy(p+9,(const u8*)pix+(u32)row*done,src); if(src<full) memset((u8*)(p+9)+src,0,full-src); } UNLOCK(); done+=r; }
 }
 void glTexImage2D(u32 target,s32 level,s32 ifmt,s32 w,s32 h,s32 border,u32 fmt,u32 type,const void*pix){
   u32 bpp=pixbpp(fmt,type); u32 row=(w*bpp+unpack_align-1)/unpack_align*unpack_align; u32 tot=row*h; u32*p;
@@ -89,7 +89,7 @@ void glTexImage2D(u32 target,s32 level,s32 ifmt,s32 w,s32 h,s32 border,u32 fmt,u
     LOCK(); p=br_begin(OP_TEXIMAGE,10); p[0]=target;p[1]=level;p[2]=ifmt;p[3]=w;p[4]=h;p[5]=border;p[6]=fmt;p[7]=type;p[8]=0;p[9]=0; UNLOCK();
     if(pix) glTexSubImage2D(target,level,0,0,w,h,fmt,type,pix);
     return; }
-  LOCK(); p=br_begin(OP_TEXIMAGE,10+(tot+3)/4); p[0]=target;p[1]=level;p[2]=ifmt;p[3]=w;p[4]=h;p[5]=border;p[6]=fmt;p[7]=type;p[8]=1;p[9]=tot; wcopy(p+10,pix,tot); UNLOCK();
+  LOCK(); p=br_begin(OP_TEXIMAGE,10+(tot+3)/4); p[0]=target;p[1]=level;p[2]=ifmt;p[3]=w;p[4]=h;p[5]=border;p[6]=fmt;p[7]=type;p[8]=1;p[9]=tot; { u32 src=h>0?row*(h-1)+w*bpp:0; wcopy(p+10,pix,src); if(src<tot) memset((u8*)(p+10)+src,0,tot-src); } UNLOCK();
 }
 /* ---- shaders ---- */
 void glShaderSource(u32 sh,s32 count,const char*const*str,const s32*len){
@@ -194,6 +194,6 @@ const u8 *glGetString(u32 name){
 void glReadPixels(s32 x,s32 y,s32 w,s32 h,u32 fmt,u32 type,void*pix){
   u32*p,n; u32 bpp=pixbpp(fmt,type); u32 row=(w*bpp+pack_align-1)/pack_align*pack_align;
   LOCK(); p=br_begin(OP_READPIXELS,7); p[0]=x;p[1]=y;p[2]=w;p[3]=h;p[4]=fmt;p[5]=type;p[6]=row; n=br_sync(&rep);
-  if(n>=row*h) memcpy(pix,rep,row*h); else memset(pix,0,row*h); UNLOCK(); }
+  { u32 ex=h>0?row*(h-1)+w*bpp:0; if(n>=row*h) memcpy(pix,rep,ex); else memset(pix,0,ex); } UNLOCK(); }
 /* stubs for ES calls not forwarded */
 #include "gen_stub.c"
