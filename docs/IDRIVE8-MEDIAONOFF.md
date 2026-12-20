@@ -66,3 +66,51 @@ Unrelated. In the default boot (`IDEMU_MGU_USB` unset) `mediaonoff` is never sta
 (on macOS/HVF the environment reaches "running" in about 50 s with `mediaapp` in exactly this state). The 95 % mark is only the cap of the
 boot progress bar while `idemu/mgu.py` waits for the second frame from the renderer, so #30 means the HMI never drew a second frame
 (on Windows the HMI memory stays flat after `IDEMU-HMI-START`); look at the renderer log and the Windows (WHPX/shared-memory) path instead.
+
+## Third round: runtime patching of `mediaonoff` (partial, not a fix)
+
+An `LD_PRELOAD` constructor (same idea as `src/mgu22/hmihook.c`) can patch the stripped `mediaonoff` after it is mapped: it finds the load base from `AT_PHDR`, and
+restricts itself to the executable via `AT_EXECFN`. The mechanism works. The patch set itself is **not committed**: it is a handful of instruction words at offsets of
+a specific firmware build, i.e. firmware-derived data. What was learned, in words:
+
+* The system state is a 5-bit mask kept by `COnOffSystemState`; `enableSystemCondition` is called from the event handlers of each subsystem (lifecycle-client map
+  check, HDD/partition-manager client, NSM state change, ...), and the engine only leaves "waiting" when the mask is `0x1f`.
+  The two missing bits ("HDD partitions are not ready", "Some lifecycle clients are not connected") are set **from event handlers**, not from a polled predicate.
+  Forcing the two predicates (`isHddOk`, the lifecycle-map check) to "true" changed nothing: the handlers that call `enableSystemCondition` for those bits never run,
+  because the events that trigger them (HDD client connected, every lifecycle client connected) never arrive.
+* With `NodeStateManagerFRONT` and `partman` running, NSM goes `available` and the NSM bit is set; the other two stay unset.
+* Forcing the three "mask == 0x1f" comparisons to always succeed plus "all external dependencies fulfilled" makes the engine log
+  `Initiating system state change: FULLY_OPERABLE`, but then it spins (about 800 iterations/s): `enableComponentWithExternalDependency` reports
+  `Unexpected instance` for the three instances that have external dependencies (they are coding-gated: `spotify_provisioning`, `sdars_coding`), and the
+  lifecycle clients are still never created or initialised. The process then exits on its own. So bypassing the gate is too blunt: the engine needs the
+  lifecycle clients to actually exist.
+* Not viable: enabling the `hddMgrMock` service thread from the config (not compiled in; the process exits silently), `EnableNodeStateManager=false` (no change).
+
+### Where this stands / next step
+
+Open: what makes the engine *create* its lifecycle clients (the "Creating lifecycle clients" / "Initializing lifecycle clients" paths are reached from the start-up
+state machine after the gate). Two options: (a) hook the three event handlers to call `enableSystemCondition` for the two missing bits at the right moment
+(needs a trampoline on that function, so that the engine's own object is the `this`); (b) provide the real peers: `ExternalMassStorage` / `MediaEngine*` /
+`MediaManager` lifecycle stubs (published by `mediaapp`/`mediaengine`/`mediaindexer`) so that the engine's own client map fills up. (b) is cleaner but needs the
+systemd D-Bus fake (`Subscribe`/`StartUnit`/`JobRemoved`, `QDBusInterface could not be created` in the log is exactly that), and Keystore / Grim / IOSecureKvs.
+Not proven infeasible; just not finished.
+
+## Issue #30 on Windows: reading the code (no Windows machine here)
+
+Nothing found proves the cause; this is a ranked list of what the code allows. The HMI never draws a second frame, so `_boot_thread` stays at its 95 % cap.
+
+1. **TCG pace, not a hang.** On x86 Windows the guest is TCG (`accel_args` picks WHPX only on an ARM64 host). Hmi8 on TCG is tens of times slower than HVF;
+   the VmRSS being flat at about 600 MB for an hour is not consistent with "just slow", but the boot deadline in `idemu/mgu.py` is scaled only for the progress
+   bar (`slow = accel == 'tcg'`). If the reporter's log shows the HMI blocked (all threads sleeping), this is not it.
+2. **Channel discovery by `QueryWorkingSetEx` (`src/mgu22/mguhost.c`, `scan()`).** `mguhost` only inspects guest pages whose *Valid* bit is set in the QEMU
+   process working set. A guest channel header is written once; Windows may trim that page from the QEMU working set before the next 250 ms scan (memory
+   pressure on a 16 GB host with a 12 GB guest is likely), or the page is simply never mapped into the QEMU process page tables on that path. The channel is then never
+   seen, the HMI's EGL commands are never executed, and no frame is produced. This would look exactly like "HMI started, never draws": the guest-side log would
+   show `IDEMU-HMI-START` and `mguhost` would never print `canal novo`. `MGUHOST_FULLSCAN` exists as the escape hatch but is enabled **only for WHPX**;
+   it should be enabled for TCG too, or on a `scan()` that finds no channel after N seconds. (Cheap change, but unverified without a Windows run: not made here.)
+3. `win_scan_mode()` returns 0 (and `scan()` does nothing) for as long as the `<name>_info` section from `hostmem-winshm.c` is missing, with no log line at all.
+   A one-time "still waiting for _info" warning would make 2 and 3 distinguishable in the reporter's `renderer.log`.
+4. ANGLE/D3D11 context creation or ES 3.x feature gaps on the reporter's GPU would print an `ANGLE:`/`eglInitialize` error in `renderer.log` and `mguhost` would exit.
+
+What to ask the reporter for: `renderer.log` (look for `canal novo`, `QEMU pid`, `varredura completa`, `QueryWorkingSetEx falhou`) and the guest console log.
+`mediaonoff` is unrelated: it is not started at boot at all.
