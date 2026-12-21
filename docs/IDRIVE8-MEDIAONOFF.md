@@ -346,8 +346,10 @@ Playback runs in real time with **no sound and no video**.
 Seen on screen (`IDEMU_MGU_USB=1`, IOC profile, vehicle and audio tables): the track
 list, the progress bar moving in real time, the next track starting by itself, the home
 screen card, and "No media connection" after the stick is removed. The NSM reached
-FULL_ON and `mediaonoff` had 36 of 36 clients. The NSM log has one 0.4 s pass through
-SHUTDOWN_MODE at start, before the first VehicleCondition value arrives.
+FULL_ON and `mediaonoff` had 36 of 36 clients. After putting the stick back in, it has to
+be selected again in the Media menu; then it lists and plays. In one of the two boots checked,
+the NSM passed through SHUTDOWN_MODE for 0.4 s at start, before the first VehicleCondition
+value arrived; the other had none.
 
 Still missing: audible sound (the PCM would have to be carried to the host), and any
 source other than USB (radio, Bluetooth and the rest are listed but have no provider).
