@@ -46,6 +46,13 @@ if [ $USB = 1 ]; then
   fi
   # estado de energia do carro (VehicleCondition): no carro vem de outra ECU; sem ele o NSM desliga o nó. A tabela é local (mgu22/vehicle.tab)
   [ -f /idemu/vehicle.tab ] && { rdaemon idemuveh /idemu/idemuveh /idemu/vehicle.tab; sleep 1; }
+  # gerenciador de áudio (AudioManager GENIVI): a imagem só traz os clientes; antes deles, para o mediaapp achar o serviço no 1º pedido
+  # sem placa de som (nem PulseAudio) no guest e com o HMI dono da única tela Wayland, o motor de mídia usa os dispositivos nulos dele: toca em tempo real, sem som nem vídeo
+  if [ -f /idemu/audio.tab ]; then
+    sed -i 's/NmeDeviceIKAudio/NmeDeviceNullAudio/;s/NmeDeviceALSA/NmeDeviceNullAudio/' /opt/ivi/rootfs/etc/mediaconfig/mediaengine_config_hu.xml
+    sed -i 's/"?ivi-app-id="/"?device=NmeDeviceNullVideo\&amp;ivi-app-id="/' /opt/ivi/rootfs/etc/mediaconfig/mediaapp_config_hu.xml
+    rdaemon idemuam /idemu/idemuam /idemu/audio.tab; sleep 1
+  fi
   rdaemon nsm /usr/bin/NodeStateManagerFRONT
   rdaemon usbDaemon /usr/bin/usbDaemon
 fi

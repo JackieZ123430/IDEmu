@@ -164,6 +164,10 @@ def _prepare_ram(dtb_out, coding_tab=None):
     veh, tab = f'{OUT}/guest/idemuveh', f'{OUT}/vehicle.tab'
     if os.path.isfile(veh) and os.path.isfile(tab):
         for n, f in (('idemu/idemuveh', veh), ('idemu/vehicle.tab', tab)): items.append((n, 0o100755, open(f, 'rb').read()))
+    # gerenciador de áudio (fontes e conexões): opcional, só com a tabela local mgu22/audio.tab (tools/mgu/gen_audio.py)
+    am, tab = f'{OUT}/guest/idemuam', f'{OUT}/audio.tab'
+    if os.path.isfile(am) and os.path.isfile(tab):
+        for n, f in (('idemu/idemuam', am), ('idemu/audio.tab', tab)): items.append((n, 0o100755, open(f, 'rb').read()))
     items.append(('idemu/usbfake', 0o40755, b''))   # libusb e libudev falsas, só para o devicemanager
     for f in USBFAKE: items.append(('idemu/usbfake/' + f, 0o100755, open(f'{OUT}/guest/{f}', 'rb').read()))
     name = None

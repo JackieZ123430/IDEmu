@@ -62,6 +62,8 @@ cc -c idemusysd.c -o "$OUT/idemusysd.o"
 "${EX[@]}" -o "$OUT/idemusysd" "$OUT/crt.o" "$OUT/idemusysd.o" "${L[@]}" -l:libc.so.6 -l:libdbus-1.so.3
 cc -DVSOMEIP35 -c ../mgu/fakesvc.c -o "$OUT/idemuveh.o"
 "${EX[@]}" -o "$OUT/idemuveh" "$OUT/crt.o" "$OUT/idemuveh.o" "${L[@]}" -l:libc.so.6
+cc -c idemuam.c -o "$OUT/idemuam.o"
+"${EX[@]}" -o "$OUT/idemuam" "$OUT/crt.o" "$OUT/idemuam.o" "${L[@]}" -l:libc.so.6
 cc -c usbfake/libusb_fake.c -o "$OUT/libusb_fake.o"
 "${LD[@]}" -soname libusb-1.0.so.0 -o "$OUT/libusb-1.0.so.0" "$OUT/libusb_fake.o" "${L[@]}" -l:libc.so.6
 cc -c usbfake/libudev_fake.c -o "$OUT/libudev_fake.o"

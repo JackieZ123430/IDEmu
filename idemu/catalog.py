@@ -109,7 +109,7 @@ LEVEL_NOTES = {
             'usb': ('none', 'Sem pen drive'), 'stable': ('half', 'Boot de cerca de 1 minuto, sem boot rápido; vários serviços do carro ausentes')},
     'id8': {'can': ('half', 'No HMI só chegam o relógio e a temperatura; o resto do CAN simulado só alimenta o cluster virtual'), 'map': ('none', 'Sem mapa; o GPS simulado só alimenta o cluster virtual'), 'cluster': ('half', 'Painel virtual e HUD pelo CAN e pelo GPS simulados do IDEmu (aba Cluster e HUD); o HMI não os recebe nem manda conteúdo ao painel'),
             'phone': ('half', 'Tela, toque e botões; sem GPS'), 'coding': ('half', 'Edita 1.264 parâmetros e a VM reinicia para aplicar; o efeito depende dos serviços que o HMI ainda não encontra'),
-            'media': ('none', 'Sem rádio nem áudio'), 'usb': ('half', 'Experimental e desligado por padrão (IDEMU_MGU_USB=1 e tabela local do carro): o pen drive aparece no menu Mídia, mas a lista de músicas fica vazia e nada toca')},
+            'media': ('none', 'Sem rádio nem áudio'), 'usb': ('half', 'Experimental e desligado por padrão (IDEMU_MGU_USB=1 e tabelas locais): o pen drive aparece no menu Mídia, lista as músicas e toca com a barra andando, mas sem som nem vídeo')},
 }
 
 def level_of(gen_id):

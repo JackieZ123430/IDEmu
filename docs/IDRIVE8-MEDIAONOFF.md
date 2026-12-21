@@ -302,8 +302,8 @@ Measured on a clean boot (`IDEMU_MGU_USB=1`, IOC profile and vehicle table prese
 Still missing:
 
 * **Track list and playback.** The source page says "No entries". The HMI asks for the
-  audio connection and logs that the source is not registered yet, so it waits. Most
-  likely cause: no audio manager service runs in the guest.
+  audio connection and logs that the source is not registered yet, so it waits: no
+  audio manager service runs in the guest. Solved in the ninth round.
 * **Navigation.** The screen still shows "Starting navigation system". With the
   navigation daemons started by hand, NavController waits for the secure feature
   activation (SFA) state. With the region coded and the firmware's own `sfs` running,
@@ -316,3 +316,39 @@ Still missing:
   come, and the USB source disappears, so it was not kept.
 
 Not tested: the Windows build, and running with the vehicle table but no IOC profile.
+
+## Ninth round: audio manager, the USB stick lists and plays (without sound)
+
+The image only has clients of the GENIVI AudioManager; no binary in it offers the
+service. `idemuam` (`src/mgu22/idemuam.c`) now does, over the same local vsomeip 3.5
+protocol. It sits between two sides:
+
+* **the HMI** (CommandControl): reads the source and sink lists, asks for connections;
+* **the audio domains** (RoutingControlObserver / RoutingControl): `mediaapp` registers
+  its domain and reports availability; `idemuam` asks it to connect and start a source.
+
+What had to be right for the list to appear:
+
+* `mediaapp` never registers its sources. It expects the manager to know them, so they
+  come from a local table, `mgu22/audio.tab`, that `tools/mgu/gen_audio.py` builds from
+  the routing section of the user's own image. It is firmware-derived and stays out of git.
+* The HMI asks for the USB source under a different number from the one `mediaapp`
+  announces. `gen_audio.py --fonte ASKED=REAL` adds the alias; its help says which logs
+  show the two numbers.
+* Starting the source is not enough: the domain's own sink has to be switched on first,
+  through a sound property. Without that the tracks are listed but the time stands still.
+
+The guest has no sound card and no PulseAudio, and `mediaengine` cannot open a video
+window there. When the table is present, `guest_boot.sh` points its audio and video
+outputs at the null devices the engine already ships with (only in the guest's RAM).
+Playback runs in real time with **no sound and no video**.
+
+Seen on screen (`IDEMU_MGU_USB=1`, IOC profile, vehicle and audio tables): the track
+list, the progress bar moving in real time, the next track starting by itself, the home
+screen card, and "No media connection" after the stick is removed. The NSM reached
+FULL_ON and `mediaonoff` had 36 of 36 clients. The NSM log has one 0.4 s pass through
+SHUTDOWN_MODE at start, before the first VehicleCondition value arrives.
+
+Still missing: audible sound (the PCM would have to be carried to the host), and any
+source other than USB (radio, Bluetooth and the rest are listed but have no provider).
+Only the front USB port was tried. Not tested: the Windows build.
