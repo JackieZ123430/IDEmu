@@ -253,13 +253,31 @@ Result so far (verified from the DLT logs, not yet on screen):
 * IOLifecycle, IONetwork, NetworkManagementService, DisplayControl, BacklightControl
   and the other IOC services are registered; the NSM sees IOLifecycle and
   NetworkManagementCanFull;
-* **the NSM still enters SHUTDOWN_MODE at startup.** Its lifecycle state machine
-  evaluates the power state once, as soon as the wake-up reason is known, and at that
-  instant its own PWF variable is still the initial "invalid" value; the real value
-  arrives through the attribute subscription about a tenth of a second later, too late
-  (the shutdown flag is latched). Still unavailable to the NSM: VehicleCondition,
-  Vehicle2, NSCPowerCtrl, network management Eth/CAN, CC, TASU, TimeManager.
+* **the NSM still enters SHUTDOWN_MODE at startup**, whatever IOLifecycle reports.
+  Two experiments, both with the node running and the NSM restarted after
+  IOLifecycle was already registered: reporting power state "WOHNEN" and then
+  "FAHREN" (ignition on) changes the state name the NSM prints from its IOLifecycle
+  callback, but the lifecycle state machine still logs its own PWF state as invalid,
+  enters SHUTDOWN_MODE immediately, and a 3 s timer later reports a new PwfState of
+  invalid. So the PWF that the state machine acts on does not come from IOLifecycle.
+  The NSM links the `vehicle` proxy library (Vehicle, Vehicle2, VehicleCondition)
+  and VehicleConditionProxy stays NOT AVAILABLE; that is the most likely source.
+  Also unavailable: NSCPowerCtrl, network management Eth/CAN, CC, TASU, TimeManager.
+* **Nobody on the node provides the vehicle service.** No binary in the image links
+  the vehicle *stub* library (only `sevcondchk` and the NSM link the proxy side), and
+  `SignalGateway` does not link it either. In the car that service is offered by
+  another ECU over SOME/IP, so the next step is a provider of the vehicle service
+  (VehicleCondition with a valid PWF), written as a CommonAPI/SOME-IP stub, not more
+  work on the IOC.
 
-So the emulated IOC is necessary and works at link and service level, but it does not
-by itself keep the node alive. Nothing was verified on screen, so `catalog.py` and the
+So the emulated IOC is necessary (IOLifecycle, wake-up reason and the IOC services
+come from it) and works at link and service level, but it does not by itself keep the
+node alive; the VehicleCondition provider is the open wall. Nothing was verified on screen, so `catalog.py` and the
 navigation daemons in `guest_boot.sh` are unchanged.
+
+Notes on the side effects: the guest device tree now always declares the second
+PL011, and both the POSIX and Windows QEMU command lines pass the second `-serial`, so
+the device exists on every host (only Homebrew QEMU 11 was tried; the Windows build
+was not run). The IOC block in `guest_boot.sh` sits inside the USB branch only because
+the NSM is started there; it also requires the `idemu.ioc` kernel argument, which
+`mgu.py` adds only when a profile exists.

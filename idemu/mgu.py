@@ -207,7 +207,7 @@ class MguRuntime(runtime.Runtime):
     def start(self, cold=False):
         if not image_ready(): raise RuntimeError('imagem do iDrive 8 não montada')
         for d in (self.run, self.logd): os.makedirs(d, exist_ok=True)
-        for f in ('frame.rgb', 'input.sock', 'console.in') + (('input.sock.port', 'shell.sock.port', 'console.sock.port') if IS_WIN else ()):   # Windows: portas novas a cada partida
+        for f in ('frame.rgb', 'input.sock', 'console.in', 'ioc.sock') + (('input.sock.port', 'shell.sock.port', 'console.sock.port', 'ioc.sock.port') if IS_WIN else ()):   # Windows: portas novas a cada partida
             try: os.unlink(os.path.join(self.run, f))
             except OSError: pass
         self._climate_set = False; self._t_clock = 0; self.state = 'booting'; self.err = None; self.t0 = time.time(); self.boot_kind = 'cold'; self.stop_ev.clear(); self.marks = {}; self._fm = None; self._lastseq = None
