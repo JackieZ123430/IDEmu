@@ -6,7 +6,11 @@ valor serializado de cada campo (CommonAPI SOME/IP: big endian, structs sem camp
 
 Os layouts abaixo (nome do campo, membros, largura) vêm da descrição das interfaces do próprio guest (someip-interfaces.json); as escalas dos valores são as
 mais prováveis e ainda não foram conferidas na tela do HMI (veja docs/OUTRAS_GERACOES.md).
+
+O que aparece na tela é o Check Control: `ccList` (KombiInterface_2) leva a lista de avisos ativos, que o IDEmu calcula dos mesmos sinais (porta aberta,
+combustível baixo...), como o cluster faria. O HMI mostra o contador no cabeçalho e os textos em CAR > Vehicle status > Check Control.
 """
+import struct
 import threading
 import time
 
@@ -35,8 +39,6 @@ FIELDS = [
                                ('range', 2, lambda s: _clamp(_i(s['fuel_level'] / max(s['fuel_consumption'], 4.0) * 100), 0, 0xFFFD)),
                                ('mileageKilometre', 4, lambda s: _clamp(_i(s['odometer']), 0, 0xFFFFFFFD))]),
 ]
-SIGNALS = ('vehicle_speed', 'engine_rpm', 'coolant_temp', 'parking_brake', 'seatbelt_driver', 'seatbelt_passenger', 'tire_pressure_fl', 'tire_pressure_fr',
-           'tire_pressure_rl', 'tire_pressure_rr', 'fuel_level', 'fuel_consumption', 'odometer')
 
 
 def pack(members, sig):
@@ -47,16 +49,52 @@ def pack(members, sig):
     return out.hex()
 
 
-def control_lines(sig, last=None):
+def control_lines(sig, last=None, lang='en'):
     """Linhas `set <campo> <hex>` dos campos cujo valor mudou desde `last` (dict campo -> hex, atualizado aqui)."""
     lines = []
-    for name, members in FIELDS:
-        h = pack(members, sig)
+    for name, h in [(n, pack(m, sig)) for n, m in FIELDS] + [('ccList', cc_list(sig, lang))]:
         if last is not None:
             if last.get(name) == h: continue
             last[name] = h
         lines.append('set %s %s' % (name, h))
     return lines
+
+
+# ---- Check Control: (id, cor, condição, textos). A ordem é a prioridade: o que não couber no quadro fica de fora.
+RED, YELLOW = 1, 2
+CC_MAX = 94               # bytes do valor: o fakesvc guarda até 96 (MAXV) e a linha do FIFO tem de ficar com até 200 caracteres
+_DOORS = ('door_driver', 'door_passenger', 'door_rear_driver', 'door_rear_passenger')
+_TYRES = ('tire_pressure_fl', 'tire_pressure_fr', 'tire_pressure_rl', 'tire_pressure_rr')
+CC = [
+    (101, RED, lambda s: s['coolant_temp'] >= 120, {'en': 'Engine too hot', 'pt': 'Motor muito quente', 'de': 'Motor zu heiß'}),
+    (102, RED, lambda s: s['parking_brake'] and s['vehicle_speed'] > 5, {'en': 'Release parking brake', 'pt': 'Solte o freio de mão', 'de': 'Parkbremse lösen'}),
+    (103, YELLOW, lambda s: any(s[d] for d in _DOORS), {'en': 'Door open', 'pt': 'Porta aberta', 'de': 'Tür offen'}),
+    (104, YELLOW, lambda s: s['hood_open'], {'en': 'Bonnet open', 'pt': 'Capô aberto', 'de': 'Motorhaube offen'}),
+    (105, YELLOW, lambda s: s['trunk_open'], {'en': 'Boot open', 'pt': 'Mala aberta', 'de': 'Heck offen'}),
+    (106, YELLOW, lambda s: any(s[t] < 1.8 for t in _TYRES), {'en': 'Tyre low', 'pt': 'Pneu baixo', 'de': 'Reifendruck'}),
+    (107, YELLOW, lambda s: s['fuel_level'] < 8, {'en': 'Fuel low', 'pt': 'Tanque baixo', 'de': 'Tank leer'}),
+]
+CC_SIGNALS = _DOORS + ('hood_open', 'trunk_open')
+
+
+SIGNALS = ('vehicle_speed', 'engine_rpm', 'coolant_temp', 'parking_brake', 'seatbelt_driver', 'seatbelt_passenger', 'tire_pressure_fl', 'tire_pressure_fr',
+           'tire_pressure_rl', 'tire_pressure_rr', 'fuel_level', 'fuel_consumption', 'odometer') + CC_SIGNALS
+
+
+def _utf16(t):            # string do CommonAPI: tamanho u32, BOM, UTF-16BE, terminador
+    b = b'\xfe\xff' + t.encode('utf-16-be') + b'\0\0'
+    return struct.pack('>I', len(b)) + b
+
+
+def cc_list(sig, lang='en'):
+    """Hex do campo ccList: array de CCListElementUnion (tamanho u32, tipo u32 = 1, struct) com os avisos ativos, até CC_MAX bytes."""
+    out = b''
+    for ident, color, active, texts in CC:
+        if not active(sig): continue
+        st = struct.pack('>H', ident) + _utf16(texts.get(lang[:2], texts['en'])) + struct.pack('>HBBI', 1, color, 0, 0)      # símbolo, cor, recuo, recurso
+        item = struct.pack('>II', len(st), 1) + st
+        if 4 + len(out) + len(item) <= CC_MAX: out += item
+    return (struct.pack('>I', len(out)) + out).hex()
 
 
 def signals_of(can):
@@ -65,8 +103,10 @@ def signals_of(can):
 
 class Car7Feeder(object):
     """Thread do runtime do iDrive 7: a cada `period` s manda ao FIFO do fakesvc o que mudou no CAN simulado."""
+    CC_REPEAT = 15.0          # s: o HMI descarta a lista que chega enquanto ele ainda inicia; com aviso ativo ela é reenviada
+    CC_AFTER, CC_TIMES = 2.0, 2   # ele também ignora o 1º envio da lista vazia (medido): toda mudança é repetida CC_TIMES vezes, a cada CC_AFTER s
     def __init__(self, rt, period=1.0):
-        self.rt = rt; self.period = period; self.last = {}; self.sent = 0; self._stop = threading.Event(); self._t = None
+        self.rt = rt; self.period = period; self.last = {}; self._cc_t = 0.0; self._cc_left = 0; self.sent = 0; self._stop = threading.Event(); self._t = None
 
     def start(self):
         self._t = threading.Thread(target=self._loop, daemon=True); self._t.start()
@@ -76,7 +116,13 @@ class Car7Feeder(object):
     def send(self):
         can = self.rt.can
         if can is None or self.rt.state != 'running' or getattr(self.rt, 'role', 'hu') != 'hu': return 0
-        lines = control_lines(signals_of(can), self.last)
+        now = time.time()
+        old = self.last.get('ccList'); age = now - self._cc_t
+        again = old is not None and (self._cc_left > 0 and age >= self.CC_AFTER or old != '00000000' and age >= self.CC_REPEAT)
+        if again: self.last.pop('ccList')
+        lines = control_lines(signals_of(can), self.last, (getattr(self.rt, 'env', None) or {}).get('language') or 'en')
+        if any(l.startswith('set ccList ') for l in lines):
+            self._cc_t = now; self._cc_left = max(0, self._cc_left - 1) if self.last.get('ccList') == old else self.CC_TIMES
         if lines:
             # um printf só; 1<> abre o FIFO sem esperar um leitor (com > o shell do guest trava se o fakesvc não existir)
             self.rt.guest("printf '%s\\n' 1<>/run/fakesvc.ctl" % '\\n'.join(lines))
