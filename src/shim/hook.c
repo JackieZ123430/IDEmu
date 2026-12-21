@@ -3,6 +3,7 @@
 #include "hook_profile.h"
 void *hook_home(void); static unsigned char *disp_svc;
 #define AUTO_POWER_TICKS 200
+#define INPUT_POLL_US 4000   /* era 15000: somava em média 8 ms (até 15) a cada toque e giro */
 extern void *dlopen(const char*,int); extern void *dlsym(void*,const char*);
 extern int mprotect(void*,unsigned long,int);
 void *hk_sym(const char*lib,const char*s){ void*h=dlopen(lib,2); return h?dlsym(h,s):0; }
@@ -94,11 +95,16 @@ static void (*map_notify)(void*,u32);
    giros chegavam). app_pu é o proc unit do thread que registra a tela inicial (hk_stc), o mesmo que despacha os eventos do controlador: push_ctrl usa ele. */
 static u8 *app_pu;
 /* Ligar o HMI ("auto power on"): no thread principal (updateAliveTime). */
-static void auto_power_on(void){ static int t,done,failed; if(done||!hook_home()||++t<=AUTO_POWER_TICKS) return; done=1;
+extern int clock_gettime(int,void*);
+/* power_set usa o ponteiro da tela inicial guardado no main unit (+MAIN_HOME_OFFSET). Num boot lento o HMI ainda não o tinha gravado quando os ticks acabavam (0 ou lixo) e a
+   chamada derrubava o processo (SIGBUS/SIGSEGV), a cada reinício. Espera o ponteiro valer; depois de 60 s segue como antes, para não deixar a tela apagada para sempre. */
+static int power_ready(void){ static u32 t0; static int waiting; u32 ts[2]={0,0}; u8*pu=get_proc?get_proc():0; if(!pu) return 1; void*h=*(void**)(pu+MAIN_HOME_OFFSET); if(h==hook_home()) return 1;
+  clock_gettime(2,ts); if(!waiting){ waiting=1; t0=ts[0]; br_logx("power: esperando a tela inicial",(u32)h,(u32)hook_home(),(u32)pu); } return ts[0]-t0>60; }
+static void auto_power_on(void){ static int t,done,failed; if(done||!hook_home()||++t<=AUTO_POWER_TICKS||!power_ready()) return; done=1;
   if(!get_proc||!power_set){ if(!failed++){ br_log("power: unresolved get_proc/power_set"); } return; }
   u8*pu=get_proc(); if(!pu){ if(!failed++){ br_log("power: no main proc unit"); } return; }
   br_log("auto power on"); power_set(pu,3); ((u8*)hook_home())[HOME_POWER_FLAG]=1; ((u8*)hook_home())[HOME_AUX_FLAG]=0; }
-/* Entrada do host: thread própria a cada 15 ms. Antes era lida em updateAliveTime, que com o relógio correto do guest (cntfrq) só roda ~1x/s com a tela parada: cada comando atrasava até 1 s.
+/* Entrada do host: thread própria a cada INPUT_POLL_US. Antes era lida em updateAliveTime, que com o relógio correto do guest (cntfrq) só roda ~1x/s com a tela parada: cada comando atrasava até 1 s.
    O giro do rotor vai direto para a fila do proc unit (vt[7]). Botões e comandos de depuração usam funções que exigem o thread principal (getHmiProcUnit por TLS, com assert): ficam num anel que
    hk_alive esvazia, e um evento vazio na fila acorda o laço principal para isso acontecer logo. */
 void (*ilm_main_cb)(void); volatile int ilm_main_want;   /* avisos da ILM a entregar no thread principal (src/shim/ilm.c) */
@@ -121,7 +127,7 @@ void input_pump(void){ u32 *p,*rep; u32 n;
 #endif
     if(ring_w-ring_r<RINGN){ memcpy(ring[ring_w%RINGN],e,16); __atomic_add_fetch(&ring_w,1,__ATOMIC_RELEASE); wake=1; }
   }
-  if((wake||ilm_main_want)&&!wake_pending){ wake_pending=1; push_ctrl(0,0,0); }   /* um só evento de acordar até o thread da aplicação passar por input_main: com ele ocupado (abrindo um menu) saíam dezenas, um a cada 15 ms */
+  if((wake||ilm_main_want)&&!wake_pending){ wake_pending=1; push_ctrl(0,0,0); }   /* um só evento de acordar até o thread da aplicação passar por input_main: com ele ocupado (abrindo um menu) saíam dezenas, um a cada leitura */
 }
 /* toque na tela (CID): monta um CTouchData e o entrega a CTouchDataClient::forwardTouchData (assíncrono), como o driver do touchscreen faria.
    Layout (ver docs/TOQUE.md): CTouchData{vptr, vector<dedo> @4, u8 @0x10 (tem de ser 0), tempo @0x14, origem @0x18}; dedo = 10 bytes {u16 x,u16 y,u16 z,u8 tipo,u8 estado,u8 id,u8 0};
@@ -192,7 +198,7 @@ static u32 (*eds2_tramp)(void*,u32,u32,u32);
 static u32 hk_eds2(void *t,u32 a,u32 b,u32 c){ if(!disp_svc) br_logx("display service (2)",(u32)t,0,0); disp_svc=(u8*)t; return eds2_tramp(t,a,b,c); }
 static void (*alive_tramp)(void*);
 extern int usleep(unsigned);
-static void *input_thread(void *a){ for(;;){ usleep(15000); input_pump(); } return 0; }
+static void *input_thread(void *a){ for(;;){ usleep(INPUT_POLL_US); input_pump(); } return 0; }
 static void hk_alive(void *t){ static int n; u8 *main=get_proc?get_proc():0; if(main&&t==main){ if(n++<3) br_logx("alive on main unit",(u32)t,0,0); main_pu=(u8*)t; auto_power_on(); input_main((u8*)t); { static int started; static u32 tid[8]; if(!started){ started=1; pthread_create(tid,0,input_thread,0); } } } if(alive_tramp) alive_tramp(t); }
 static void (*lua_err_tramp)(u8*);
 static void hk_luaerr(u8 *L){ u8 *top=*(u8**)(L+8); u32 v=*(u32*)(top-16); u32 tt=*(u32*)(top-8); static int n; if(n<400&&tt==4&&v){ n++; char b[250]; const char*m=(const char*)(v+16); u32 i=0; b[0]='L';b[1]='U';b[2]='A';b[3]=':';b[4]=' '; while(m[i]&&i<230){ b[5+i]=m[i]; i++; } b[5+i]=0; br_log(b); } lua_err_tramp(L); }

@@ -6,12 +6,15 @@ static u32 cur_array_buf, cur_elem_buf, cur_fbo, cur_rbo, cur_prog, active_tex, 
 typedef struct { u32 en,size,type,norm,stride,vbo; const u8*ptr; } attr_t;
 static attr_t at[16];
 typedef struct { u32 id; u8*data; u32 size; } eb_t;
-static eb_t ebs[512];
+/* cópias dos buffers de índice (para saber o maior índice de um desenho com vértices do cliente). Em blocos encadeados: não há limite de buffers e uma entrada nunca muda de lugar */
+typedef struct eb_blk { eb_t e[512]; struct eb_blk*next; } eb_blk;
+static eb_blk ebs;
 static eb_t *eb_find(u32 id,int create){
-  u32 i; for(i=0;i<512;i++) if(ebs[i].id==id) return &ebs[i];
+  eb_blk*b,*last=&ebs; eb_t*fr=0; u32 i; if(!id) return 0;
+  for(b=&ebs;b;last=b,b=b->next) for(i=0;i<512;i++){ if(b->e[i].id==id) return &b->e[i]; if(!fr&&!b->e[i].id) fr=&b->e[i]; }
   if(!create) return 0;
-  for(i=0;i<512;i++) if(!ebs[i].id){ ebs[i].id=id; return &ebs[i]; }
-  return 0;
+  if(!fr){ b=(eb_blk*)calloc(1,sizeof *b); if(!b) return 0; last->next=b; fr=&b->e[0]; }
+  fr->id=id; return fr;
 }
 /* bytes por componente; 0x8D61 = GL_HALF_FLOAT_OES, 0x140B = GL_HALF_FLOAT */
 static u32 tsize(u32 type){ switch(type){case 0x1400:case 0x1401:return 1;case 0x1402:case 0x1403:case 0x8D61:case 0x140B:return 2;case 0x1404:case 0x1405:case 0x1406:return 4;default:return 4;} }
@@ -40,7 +43,7 @@ void glGenBuffers(s32 n,u32*ids){ gen(1,n,ids); }
 void glGenFramebuffers(s32 n,u32*ids){ gen(2,n,ids); }
 void glGenRenderbuffers(s32 n,u32*ids){ gen(3,n,ids); }
 void glDeleteTextures(s32 n,const u32*ids){ del(0,n,ids); }
-void glDeleteBuffers(s32 n,const u32*ids){ s32 i; for(i=0;i<n;i++){ eb_t*e=eb_find(ids[i],0); if(e){free(e->data);e->data=0;e->size=0;e->id=0;} } del(1,n,ids); }
+void glDeleteBuffers(s32 n,const u32*ids){ s32 i; for(i=0;i<n;i++){ eb_t*e=eb_find(ids[i],0); if(e){free(e->data);e->data=0;e->size=0;e->id=0;} if(ids[i]&&ids[i]==cur_elem_buf) cur_elem_buf=0; if(ids[i]&&ids[i]==cur_array_buf) cur_array_buf=0; } del(1,n,ids); }
 void glDeleteFramebuffers(s32 n,const u32*ids){ del(2,n,ids); }
 void glDeleteRenderbuffers(s32 n,const u32*ids){ del(3,n,ids); }
 void glDeleteShader(u32 id){ del(4,1,&id); }
@@ -62,13 +65,13 @@ void glFlush(void){ glFinish(); }
 /* ---- buffers ---- */
 void glBufferSubData(u32 target,s32 off,s32 size,const void*data){
   s32 done=0;
-  if(target==0x8893){ eb_t*e=eb_find(cur_elem_buf,1); if(e&&e->data&&(u32)(off+size)<=e->size) memcpy(e->data+off,data,size); }
+  if(target==0x8893){ eb_t*e=eb_find(cur_elem_buf,1); if(e&&e->data&&off>=0&&size>=0&&(u32)off<=e->size&&(u32)size<=e->size-(u32)off) memcpy(e->data+off,data,size); }
   while(done<size){ s32 n=size-done; u32*p; if(n>CHUNK) n=CHUNK;
     LOCK(); p=br_begin(OP_BUFFERSUBDATA,3+(n+3)/4); p[0]=target;p[1]=off+done;p[2]=n; wcopy(p+3,(const u8*)data+done,n); UNLOCK(); done+=n; }
 }
 void glBufferData(u32 target,s32 size,const void*data,u32 usage){
   u32*p;
-  if(target==0x8893){ eb_t*e=eb_find(cur_elem_buf,1); if(e){ free(e->data); e->data=(u8*)malloc(size?size:1); e->size=size; if(data) memcpy(e->data,data,size); else memset(e->data,0,size);} }
+  if(target==0x8893){ eb_t*e=eb_find(cur_elem_buf,1); if(e){ free(e->data); e->data=(u8*)malloc(size>0?size:1); e->size=e->data&&size>0?size:0; if(!e->data||size<=0); else if(data) memcpy(e->data,data,size); else memset(e->data,0,size);} }
   LOCK(); p=br_begin(OP_BUFFERDATA,3); p[0]=target;p[1]=size;p[2]=usage; UNLOCK();   /* allocate */
   if(data&&size>0){ s32 done=0; while(done<size){ s32 n=size-done; if(n>CHUNK)n=CHUNK;
     LOCK(); p=br_begin(OP_BUFFERSUBDATA,3+(n+3)/4); p[0]=target;p[1]=done;p[2]=n; wcopy(p+3,(const u8*)data+done,n); UNLOCK(); done+=n; } }
@@ -135,11 +138,13 @@ void glDrawArrays(u32 mode,s32 first,s32 count){
   LOCK(); p=br_begin(OP_DRAWARRAYS,3); p[0]=mode;p[1]=first;p[2]=count; UNLOCK();
 }
 void glDrawElements(u32 mode,s32 count,u32 type,const void*idx){
-  u32*p; u32 ts=tsize(type); u32 i,mx=0; int anyc=0;
+  u32*p; u32 ts=tsize(type); u32 i,mx=0; int anyc=0; if(count<=0) return;
   for(i=0;i<16;i++) if(at[i].en&&!at[i].vbo&&at[i].ptr) anyc=1;
   if(anyc){
-    if(cur_elem_buf){ eb_t*e=eb_find(cur_elem_buf,0); const u8*b=e&&e->data?e->data+(u32)idx:0; if(b&&(u32)idx+count*ts<=e->size)
-      for(i=0;i<(u32)count;i++){ u32 v= ts==1?b[i]: ts==2?((const u16*)b)[i]:((const u32*)b)[i]; if(v>mx)mx=v; } else mx=65535; }
+    if(cur_elem_buf){ eb_t*e=eb_find(cur_elem_buf,0); const u8*b=e&&e->data?e->data+(u32)idx:0; 
+      /* sem os índices não dá para saber quantos vértices o cliente tem: supor 65536 lia muito além do vetor dele (SIGSEGV). Melhor perder este desenho */
+      if(!b||(u32)idx>e->size||(u32)count>(e->size-(u32)idx)/ts){ static int nw; if(nw++<8) br_logx("glDrawElements: indices desconhecidos, desenho ignorado",cur_elem_buf,(u32)idx,count); return; }
+      for(i=0;i<(u32)count;i++){ u32 v= ts==1?b[i]: ts==2?((const u16*)b)[i]:((const u32*)b)[i]; if(v>mx)mx=v; } }
     else { const u8*b=(const u8*)idx; for(i=0;i<(u32)count;i++){ u32 v= ts==1?b[i]: ts==2?((const u16*)b)[i]:((const u32*)b)[i]; if(v>mx)mx=v; } }
     send_client_attribs(0,mx+1);
   }

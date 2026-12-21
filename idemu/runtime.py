@@ -651,6 +651,7 @@ class Runtime:
 
     # ---------- entrada ----------
     def send_cmd(self, line):
+        self.last_input = time.time()
         with self._cmd_lock:
             if getattr(self, '_insock', None) is None:
                 self._insock = ipc.dgram_socket()

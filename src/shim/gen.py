@@ -25,7 +25,7 @@ HOSTX={
  'glBindBuffer':'do_bindbuffer(a[0],H(1,a[1]))',
  'glDepthMask':'glDepthMask((GLboolean)a[0])',
  'glColorMask':'glColorMask(a[0],a[1],a[2],a[3])',
- 'glBindTexture':'glBindTexture(TEXT(a[0]),H(0,a[1]))',
+ 'glBindTexture':'glBindTexture(GLTEX(a[0]),H(0,a[1]))',
  'glUseProgram':'glUseProgram(H(4,a[0]))',
  'glAttachShader':'do_attach(a[0],a[1])',
  'glDetachShader':'do_detach(a[0],a[1])',

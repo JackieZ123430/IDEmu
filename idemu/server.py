@@ -709,7 +709,7 @@ class H(BaseHTTPRequestHandler):
             seq = rt.frame_seq()
             nap = 0.002
             while seq == since and time.time() < end and rt.state in ('booting', 'running'):
-                time.sleep(nap); nap = min(nap * 1.5, 0.012); seq = rt.frame_seq()      # espera curta logo depois do quadro anterior, mais longa em tela parada
+                time.sleep(nap); nap = min(nap * 1.5, 0.002 if time.time() - getattr(rt, 'last_input', 0) < 0.6 else 0.012); seq = rt.frame_seq()      # espera curta logo depois do quadro anterior ou de uma entrada (a resposta na tela não pode esperar a soneca), mais longa em tela parada
             rgba = q.get('fmt') == 'rgba' and hasattr(rt, 'frame_rgba')        # iDrive 7: o quadro já é RGBA; nada de converter no servidor nem no navegador
             fr = rt.frame_rgba() if rgba else rt.frame_bytes()
             if not fr or fr[0] == since: return 204, b'', 'application/octet-stream', {'X-Frame-Seq': str(seq)}
