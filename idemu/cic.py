@@ -5,7 +5,7 @@ swfl_000003a6 (e do 417) e é compartilhada entre os ambientes. O QEMU (placa `c
 frame.rgb (CIC_FRAME) e recebe rotor/teclas por um socket (CIC_INPUT). Detalhes em docs/CIC.md.
 """
 import collections, glob, hashlib, importlib.util, json, os, shutil, socket, subprocess, threading, time
-from . import runtime, ipc, hostos
+from . import runtime, ipc, hostos, carcic
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'cic')
@@ -265,6 +265,7 @@ class CicRuntime(runtime.Runtime):
                         self.zbe.register()                 # anuncia o controlador ao HMI (FBlock 0xE5)
                         if 'battery_voltage' in self.vehicle: self.set_vehicle('battery_voltage', self.vehicle['battery_voltage'])
                         self._start_ssh()
+                        self.zbe.car = carcic.CicCar(self.zbe); self.zbe.car.attach_can(self.can); self.zbe.car.announce()      # CAN simulado -> HMI
                     elif time.time() > end:
                         raise RuntimeError('o HMI não ficou pronto em 7 minutos; veja os logs')
                     elif not seen:
@@ -408,6 +409,7 @@ class VirtualZBE:
     def __init__(self, run_dir, send, log=lambda s: None):
         self.send_cmd = send; self.log = log; self.cnt = 0; self.pos = 0x1000; self.lock = threading.Lock()
         self.out = ipc.addr(run_dir, 'output.sock'); self.registered = False; self.configured = False; self.seen = {}; self.subs = {}
+        self.car = None                            # carcic.CicCar: responde pelo Vehicle e pela Kombi
         self.language = None                       # código do CurrentLanguage enviado quando o HMI configura o controlador
         self.sock = ipc.dgram_bind(self.out); self.sock.settimeout(0.5)      # POSIX: unlink + bind do socket unix; Windows: UDP em 127.0.0.1:porta
         self.stop = threading.Event()
@@ -415,12 +417,21 @@ class VirtualZBE:
 
     def close(self):
         self.stop.set()
+        if self.car: self.car.stop()
         try: self.sock.close()
         except OSError: pass
 
     def _tel(self, fkt, data, fblock=0xe5, op=0x0c):
         b = bytes([0, 12 + len(data), 2, 0, 0x01, 0x02, fblock, 0x01, fkt >> 8, fkt & 0xff, op, 0x01]) + bytes(data)
         self.send_cmd('t ' + b.hex())
+
+    def status(self, fblock, inst, fkt, data):
+        """Status de uma propriedade de outro FBlock (carcic.py)."""
+        self.send_cmd('t ' + bytes([0, 12 + len(data), 2, 0, 0x01, 0x02, fblock, inst, fkt >> 8, fkt & 0xff, 0x0c, 0x01]).hex() + bytes(data).hex())
+
+    def announce(self, fblock, inst):
+        """Registry changed: o FBlock passa a existir na rede (no endereço 0x0102, o mesmo do controlador)."""
+        self.send_cmd('t 000c0701000100000102%02x%02x' % (fblock, inst))
 
     def set_language(self, code):
         """Set (OpType 0) de HumanMachineInterface.CurrentLanguage (FBlock 0x10, FktID 0x200): o HMI troca de idioma na hora."""
@@ -476,9 +487,13 @@ class VirtualZBE:
         k = (h[6], h[7], h[8] << 8 | h[9], h[10])
         n = self.seen.get(k, (0, ''))[0] + 1
         self.seen[k] = (n, h[12:].hex())
+        if os.environ.get('IDEMU_CIC_MOSTLOG'): self.log('%02x.%d %03x op%d %s' % (k[0], k[1], k[2], k[3], h[12:].hex()))      # depuração: todos, na ordem
         if k[2] == 0x001 and k[3] == 0 and len(h) >= 17:             # Notification.Set (controle, DeviceID, FktIDs...): o que o HMI quer receber
             d = h[12:]
-            self.subs.setdefault((k[0], k[1]), set()).update(d[3 + i] << 8 | d[4 + i] for i in range(0, len(d) - 4, 2))
+            fkts = [d[3 + i] << 8 | d[4 + i] for i in range(0, len(d) - 4, 2)]
+            self.subs.setdefault((k[0], k[1]), set()).update(fkts)
+            if self.car and (k[0], k[1]) in carcic.DEVICES: self.car.on_subscribe(k[0], k[1], fkts, d)
+        elif self.car and k[3] in (0, 2): self.car.on_set(k[0], k[1], k[2], h[12:])
         if n == 1:
             self.log('MOST HMI->%02x.%d fkt %03x %s %s' % (k[0], k[1], k[2], self.OPS.get(k[3], k[3]), h[12:].hex()))
 
