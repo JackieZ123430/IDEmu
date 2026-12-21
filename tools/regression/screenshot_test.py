@@ -1,46 +1,91 @@
 #!/usr/bin/env python3
-"""Screenshot regression test for a running IDEmu environment (stdlib only).
+"""Screenshot regression test for IDEmu: iDrive 5, 6, 7 and 8 (stdlib only).
 
-Boots an environment through the private API of a local IDEmu server, drives the HMI with
-POST /api/input/key, /api/input/rotor, /api/input/tilt, grabs GET /api/run/screen.png after each scene and compares it
-with a stored reference using a tolerant block diff (so clock digits, animations and GPU noise do not fail the run).
+Boots an environment through the private API of a local IDEmu server, drives the HMI (keys, rotor, tilt, touch), grabs
+GET /api/run/screen.png after each scene and compares it with a stored reference using a tolerant block diff.
 
-  python3 tools/regression/screenshot_test.py --env f30-bmw --update     # first run: store the references
-  python3 tools/regression/screenshot_test.py --env f30-bmw              # later: compare
-  python3 tools/regression/screenshot_test.py --env f30-bmw --spawn      # start `python3 -m idemu gui` on --port itself
+  python3 tools/regression/screenshot_test.py --env f30-bmw --update     # store the references (look at them once)
+  python3 tools/regression/screenshot_test.py --env f30-bmw              # compare
+  python3 tools/regression/screenshot_test.py --env f30-bmw --spawn      # start (and stop) a private server on --port
 
-References and failure captures live in ~/.idemu-regression/<env>/ (override with --refs). They are screenshots of the
-BMW HMI, i.e. firmware-derived: they are NEVER stored in the repository (the default path is outside it, and
-tools/regression/refs/ is git-ignored in case you point --refs there).
+The profile (id5, id6, id7, id8) is picked from the environment. References live in ~/.idemu-regression/<env>/ (--refs):
+they are screenshots of the BMW HMI, i.e. firmware-derived, and must NEVER be stored in the repository.
 
-Scenes (--scenes file.json to override; a list of {"name", "steps"}); steps are
-  {"key": 1}  {"rotor": 3}  {"tilt": "up|down|left|right"}  {"wait": 1.5}
-Key codes: 1 MENU, 2 BACK, 3 OPTION, 4 MEDIA, 5 MAP, 6 COM, 7 NAV. Key 8 is the controller press. The built-in
-"checkcontrol" path was verified on f30-bmw (iDrive 6, pt-BR menus); other generations/languages need their own --scenes file.
-Exit: 0 all match, 1 mismatch, 2 setup/API error.
+Exit: 0 every scene matches (FLAKY = matched on a retry), 1 a scene differs, 2 no verdict (setup, boot, HMI restart, unstable
+screen, missing or foreign reference). Full guide: docs/TESTING.md.
 """
 import argparse
+import contextlib
+import functools
+import http.client
 import json
 import os
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import zlib
 
-# {"home": true} = canonical start: MEDIA, 6 x BACK, rotor to the first tile. The HMI remembers focus and the zoom of the home strip, so every
-# scene must begin from the same place or the same steps give different screens. "mask" lists [x0, y0, x1, y1] fractions of the screen that are
-# ignored (live content): here the Navegacao tile, a live map that is sometimes still black when the screenshot is taken.
-HOME = [{'key': 4}, {'wait': 2}] + [{'key': 2}] * 6 + [{'wait': 2}, {'rotor': -8}, {'wait': 1.5}]
-MAP_TILE = [0.62, 0.08, 0.95, 0.97]
-DEFAULT_SCENES = [
-    {'name': 'home', 'mask': [MAP_TILE], 'steps': HOME},
-    # home -> rotor to "Meu Veiculo" (tile 5) -> press -> "Status do veiculo" (4th entry; the list remembers its focus, so go to the top first: lists clamp) -> press = Check Control. Verified on f30-bmw (iDrive 6, pt-BR).
-    {'name': 'checkcontrol', 'steps': HOME + [{'rotor': 4}, {'wait': 1}, {'key': 8}, {'wait': 2}, {'rotor': -15}, {'wait': 1}, {'rotor': 3}, {'wait': 1}, {'key': 8}, {'wait': 2.5}]},
-    {'name': 'media', 'steps': HOME + [{'key': 4}, {'wait': 2}]},
-]
+try:
+    import fcntl
+except ImportError:                                            # Windows
+    fcntl = None
+
+# ---- profiles -----------------------------------------------------------------------------------------------------------
+# A scene is {"name", "steps", "mask"}; every scene starts from the profile's "home" steps, because the HMI remembers the focus of each list.
+# Steps: {"key": code} {"rotor": n} {"tilt": "left"} {"tap": [x, y]} {"wait": s}. Tap and mask coordinates are fractions of the screen.
+# Keys: 1 MENU, 2 BACK, 3 OPTION, 4 MEDIA, 5 MAP, 6 COM, 7 NAV, 8 controller press. After each input the tool waits for the screen to go quiet,
+# so "wait" is only for content that arrives late. Lists clamp at both ends: TOP goes to the first entry before counting from it.
+TOP, PUSH, BACK, MEDIA, MENU = {'rotor': -15}, {'key': 8}, {'key': 2}, {'key': 4}, {'key': 1}
+PROFILES = {
+    # BACK x 6 from inside MEDIA always ends on the main menu; MENU does not (on the main menu it opens "last used").
+    'id5': {'home': [MEDIA] + [BACK] * 6 + [TOP], 'scenes': [
+        {'name': 'home', 'steps': []},
+        # My Vehicle (4th) -> Vehicle status (3rd) -> toolbar -> Check Control (3rd icon)
+        {'name': 'checkcontrol', 'steps': [{'rotor': 3}, PUSH, TOP, {'rotor': 2}, PUSH, {'tilt': 'left'}, TOP, {'rotor': 2}, PUSH]},
+        {'name': 'media', 'steps': [MEDIA, TOP]}]},
+    'id6': {'home': [MEDIA] + [BACK] * 6 + [TOP], 'scenes': [
+        # the Navigation tile is a live map, sometimes still black
+        {'name': 'home', 'steps': [], 'mask': [[0.62, 0.08, 0.95, 0.97]]},
+        # My Vehicle (5th tile) -> Vehicle status (4th) -> toolbar: counted from its end, the tyre icon at the top depends on the coding
+        {'name': 'checkcontrol', 'steps': [{'rotor': 4}, PUSH, TOP, {'rotor': 3}, PUSH, {'tilt': 'left'}, {'rotor': 15}, {'rotor': -1}, PUSH]},
+        {'name': 'media', 'steps': [MEDIA, TOP]}]},
+    # every screen has the clock and status icons that come and go (and push their neighbours) at the top right
+    'id7': {'home': [MEDIA, MENU, TOP], 'mask': [[0.70, 0.0, 1.0, 0.10]], 'scenes': [
+        {'name': 'home', 'steps': [], 'mask': [[0.54, 0.13, 0.99, 0.51], [0.84, 0.62, 0.99, 0.90]]},      # clock widget, day of the month
+        {'name': 'checkcontrol', 'steps': [{'rotor': 2}, PUSH, TOP, {'rotor': 1}, PUSH]},                  # CAR -> Vehicle status -> Check Control
+        {'name': 'media', 'steps': [MEDIA, TOP]}]},
+    # touch and controller together: the tiles of the menu are easier to reach by tap, the entries below the fold by rotor. Clock and status icons as on id7
+    'id8': {'home': [MENU, TOP], 'mask': [[0.79, 0.0, 1.0, 0.10]], 'scenes': [
+        # the wallpaper is animated and shines through the edges of the widgets and the bottom bar: compare the two widgets, or the media pop-up
+        {'name': 'home', 'steps': [], 'mask': [[0.0, 0.0, 1.0, 0.04], [0.28, 0.0, 1.0, 0.89], [0.0, 0.0, 0.025, 0.89], [0.0, 0.81, 1.0, 0.93]]},
+        # bottom bar: apps -> Vehicle -> Vehicle status (last tile) -> Check Control (last but one; tyres and oil above it depend on the coding)
+        {'name': 'checkcontrol', 'steps': [{'tap': [0.55, 0.93]}, {'tap': [0.05, 0.70]}, {'rotor': 40}, PUSH, {'rotor': 15}, {'rotor': -1}, PUSH]},
+        {'name': 'media', 'steps': [MEDIA, TOP], 'mask': [[0.0, 0.0, 1.0, 0.25], [0.71, 0.0, 1.0, 0.89], [0.0, 0.71, 1.0, 0.89]]}]},
+}
+
+
+class NoVerdict(Exception):
+    """The run cannot say whether the screens regressed (exit 2)."""
+
+
+class HmiRestarted(NoVerdict):
+    pass
+
+
+def pick_profile(env):
+    """Profile name for an environment (GET /api/env/<id>). Unknown generations are an error, never a silent fallback to another one's scenes."""
+    kind, ver = env.get('kind') or '', str((env.get('coding') or {}).get('hmi_version') or '')
+    if kind == 'mgu7':
+        if env.get('role') != 'rse': return 'id7'
+    elif kind == 'mgu22': return 'id8'
+    elif not kind:
+        if ver.startswith('id5'): return 'id5'
+        if ver.startswith('id6'): return 'id6'
+    raise NoVerdict('no built-in scenes for this environment (kind=%r role=%r hmi_version=%r): pass --profile or --scenes' % (kind, env.get('role'), ver))
 
 
 # ---- PNG decoding and tolerant comparison (no PIL/numpy needed) --------------------------------------------------------
@@ -64,6 +109,9 @@ def decode_png(data):
     if w is None:
         raise ValueError('PNG without IHDR')
     raw = zlib.decompress(b''.join(idat)); stride = w * ch
+    if len(raw) < h * (stride + 1): raise ValueError('truncated PNG')
+    if not any(raw[0:h * (stride + 1):stride + 1]):            # filter 0 on every row (what IDEmu writes): just drop the filter bytes
+        return w, h, ch, b''.join([raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)] for y in range(h)])
     out = bytearray(h * stride); prev = bytearray(stride); p = 0
     for y in range(h):
         f = raw[p]; line = bytearray(raw[p + 1:p + 1 + stride]); p += 1 + stride
@@ -92,161 +140,384 @@ def encode_png(w, h, rgb):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
 
 
-def grid(img, cells=(48, 27), mask=()):
-    """Mean luma per cell of a cells[0] x cells[1] grid: the comparison runs on these, which absorbs noise and 1-px shifts."""
-    w, h, ch, px = img
-    gx, gy = cells; sums = [0] * (gx * gy); cnt = [0] * (gx * gy)
-    step_x = max(1, w // 240); step_y = max(1, h // 135)        # subsample: keeps pure Python fast on 1920x720
-    for y in range(0, h, step_y):
-        cy = min(gy - 1, y * gy // h); base = y * w * ch
-        for x in range(0, w, step_x):
-            i = base + x * ch
-            l = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) // 10 if ch >= 3 else px[i]
-            c = cy * gx + min(gx - 1, x * gx // w); sums[c] += l; cnt[c] += 1
-    out = [s / n if n else 0 for s, n in zip(sums, cnt)]
-    for (x0, y0, x1, y1) in mask:                      # masked cells are forced to 0 so they never differ
-        for cy in range(gy):
-            for cx in range(gx):
-                if x0 <= (cx + .5) / gx <= x1 and y0 <= (cy + .5) / gy <= y1: out[cy * gx + cx] = 0
-    return out
+CELLS = (48, 27)
 
 
-def is_blank(png, thresh=6, frac=0.002):
-    """True if (almost) every pixel is black: the HMI has not drawn yet (or the renderer is dead). Never store or compare such a frame."""
+@functools.lru_cache(maxsize=16)
+def cells(png):
+    """(w, h, mean luma per cell, luma range per cell) on a 48 x 27 grid: comparing means absorbs noise and 1-px shifts."""
     w, h, ch, px = decode_png(png)
-    g = grid((w, h, ch, px), (48, 27))
-    return sum(1 for v in g if v > thresh) / len(g) <= frac
+    gx, gy = CELLS; n = gx * gy; sums, cnt, lo, hi = [0] * n, [0] * n, [255] * n, [0] * n
+    sx, sy = max(1, w // 240), max(1, h // 135)                 # subsample: keeps pure Python fast on 2880x960
+    cols = [(x * ch, min(gx - 1, x * gx // w)) for x in range(0, w, sx)]
+    for y in range(0, h, sy):
+        row = min(gy - 1, y * gy // h) * gx; base = y * w * ch
+        for off, cx in cols:
+            i = base + off
+            v = (px[i] * 3 + px[i + 1] * 6 + px[i + 2]) // 10 if ch >= 3 else px[i]
+            c = row + cx; sums[c] += v; cnt[c] += 1
+            if v < lo[c]: lo[c] = v
+            if v > hi[c]: hi[c] = v
+    return w, h, [s / k if k else 0 for s, k in zip(sums, cnt)], [max(0, b - a) for a, b in zip(lo, hi)]
 
 
-def compare(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.03, mask=()):
-    """Tolerant diff. A cell is "different" if its mean luma moved by more than cell_tol (0-255). The screens match when
-    at most max_bad_frac of the cells differ. Different sizes never match. Returns (ok, bad_fraction, max_delta)."""
-    a, b = decode_png(ref_png), decode_png(new_png)
-    if (a[0], a[1]) != (b[0], b[1]):
-        return False, 1.0, 255.0
-    ga, gb = grid(a, mask=mask), grid(b, mask=mask)
-    d = [abs(x - y) for x, y in zip(ga, gb)]
-    bad = sum(1 for v in d if v > cell_tol) / len(d)
-    return bad <= max_bad_frac, bad, max(d)
+def masked(i, mask):
+    gx, gy = CELLS; x, y = (i % gx + .5) / gx, (i // gx + .5) / gy
+    return any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in mask)
+
+
+def is_blank(png):
+    """True if the HMI has not drawn a UI yet: all black, or just a background gradient. Text and icons give cells with a wide luma range."""
+    return sum(1 for r in cells(png)[3] if r > 60) < 8
+
+
+def compare(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.01, mask=()):
+    """Tolerant diff. A cell differs if its mean luma moved by more than cell_tol (0-255); the screens match when at most
+    max_bad_frac of the unmasked cells differ. Different sizes never match. Returns (ok, bad_fraction, max_delta)."""
+    return diff(ref_png, new_png, cell_tol, max_bad_frac, mask)[:3]
+
+
+def diff(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.01, mask=()):
+    """compare() plus the bounding box of the difference as screen fractions (or None)."""
+    (w, h, a, _), (w2, h2, b, _) = cells(ref_png), cells(new_png)
+    if (w, h) != (w2, h2): return False, 1.0, 255.0, (0.0, 0.0, 1.0, 1.0)
+    d = [(i, abs(x - y)) for i, (x, y) in enumerate(zip(a, b)) if not (mask and masked(i, mask))]
+    if not d: raise ValueError('the mask covers the whole screen')
+    bad = [i for i, v in d if v > cell_tol]; frac = len(bad) / len(d); gx, gy = CELLS; box = None
+    if bad:
+        xs, ys = [i % gx for i in bad], [i // gx for i in bad]
+        box = (min(xs) / gx, min(ys) / gy, (max(xs) + 1) / gx, (max(ys) + 1) / gy)
+    return frac <= max_bad_frac, frac, max(v for _, v in d), box
 
 
 # ---- API client ---------------------------------------------------------------------------------------------------------
 class Api:
-    def __init__(self, base): self.base = base.rstrip('/')
+    def __init__(self, base, pace=1.0):
+        self.base = base.rstrip('/'); self.pace = pace; self.size = None; self.env = None; self.health0 = None; self.anchor = None; self.slowest = 0.0
 
     def call(self, path, body=None, raw=False, timeout=30):
-        req = urllib.request.Request(self.base + '/api/' + path, data=None if body is None else json.dumps(body).encode(),
-                                     headers={'Content-Type': 'application/json'}, method='GET' if body is None else 'POST')
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            b = r.read()
-        return b if raw else json.loads(b or b'{}')
+        """One request. Reads are retried (a loaded host times out now and then); inputs never are: a repeated key press is a different test."""
+        tries = 4 if body is None else 1
+        for n in range(tries):
+            try:
+                req = urllib.request.Request(self.base + '/api/' + path, data=None if body is None else json.dumps(body).encode(),
+                                             headers={'Content-Type': 'application/json'}, method='GET' if body is None else 'POST')
+                with urllib.request.urlopen(req, timeout=timeout) as r: b = r.read()
+                return b if raw else json.loads(b or b'{}')
+            except urllib.error.HTTPError as e:
+                if e.code == 404: raise
+                try: why = json.loads(e.read()).get('error')
+                except (ValueError, AttributeError, OSError): why = None
+                raise NoVerdict('%s: HTTP %d %s' % (path, e.code, why or ''))
+            except (OSError, http.client.HTTPException) as e:
+                if n == tries - 1: raise NoVerdict('%s: %s' % (path, e))
+                time.sleep(0.5 * (n + 1) * self.pace)
 
     def status(self): return self.call('run/status')
 
+    # ---- did the HMI survive? ----
+    def health(self):
+        """(status, number of HMI exits). iDrive 8 counts them in the status; iDrive 5/6 print IDEMU_HMI_EXIT on the guest console."""
+        st = self.status(); n = st.get('hmi_exits') or 0
+        if not st.get('kind'):
+            n = sum('IDEMU_HMI_EXIT' in str(x) for x in self.call('logs?name=guest&tail=100000').get('lines', []))
+        return st, n
+
+    def check_alive(self):
+        st, n = self.health()
+        if st.get('state') != 'running' or st.get('env') != self.env:
+            raise NoVerdict('the environment stopped during the test: state %s, env %s, error %s' % (st.get('state'), st.get('env'), st.get('error')))
+        if self.health0 is not None:
+            st0, n0 = self.health0
+            if n > n0 or st.get('uptime_s', 0) < st0.get('uptime_s', 0):
+                self.health0 = (st, n)
+                raise HmiRestarted('the HMI restarted during the test')
+        self.health0 = (st, n)
+
+    def recover(self):
+        """After an HMI restart: wait for its UI, then take the new state as the baseline."""
+        self.health0 = None; self.screen(timeout=150); time.sleep(5 * self.pace); self.health0 = self.health()
+
+    # ---- input ----
     def step(self, s):
+        if 'wait' in s: time.sleep(float(s['wait']) * self.pace); return
+        seq = self.status().get('frame_seq', 0)
         if 'key' in s:
-            self.call('input/key', {'code': s['key'], 'val': 1}); time.sleep(0.08); self.call('input/key', {'code': s['key'], 'val': 0})
+            self.call('input/key', {'code': s['key'], 'val': 1}); time.sleep(0.1); self.call('input/key', {'code': s['key'], 'val': 0})
         elif 'rotor' in s: self.call('input/rotor', {'delta': int(s['rotor'])})
         elif 'tilt' in s: self.call('input/tilt', {'dir': s['tilt']})
-        elif 'wait' in s: time.sleep(float(s['wait'])); return
-        elif s.get('home'):
-            for h in HOME: self.step(h)
-            return
-        else: raise ValueError('unknown step %r' % (s,))
-        time.sleep(0.15)
+        elif 'tap' in s:
+            w, h = self.size or cells(self.screen())[:2]
+            p = {'x': int(s['tap'][0] * w), 'y': int(s['tap'][1] * h)}
+            self.call('input/click', dict(p, down=True)); time.sleep(0.12); self.call('input/click', dict(p, down=False))
+        else: raise NoVerdict('unknown step %r' % (s,))
+        # A press or tap on a scene's path always changes the screen, but in two parts: the pressed look, a pause while the next screen loads, then
+        # that screen. A rotor step at the end of a list, or BACK on the main menu, changes nothing.
+        opens = 'tap' in s or s.get('key') == 8
+        self.quiet(seq, react=8.0 if opens or 'tilt' in s else 2.0, still=2.5 if opens else 0.8)
 
-    def boot(self, env, timeout, cold):
-        st = self.status()
-        if st.get('state') in ('booting', 'running') and st.get('env') == env:
-            print('environment %s already %s' % (env, st['state']))
-        else:
-            self.call('env/%s/start' % env, {'cold': bool(cold)})
-        t0 = time.time(); last = ''
-        while time.time() - t0 < timeout:
-            st = self.status()
-            if st.get('error'): raise RuntimeError('boot error: %s' % st['error'])
-            msg = '%s %s%%' % (st.get('boot_step'), st.get('boot_pct'))
-            if msg != last: print('  boot: %s' % msg); last = msg
-            if st.get('state') == 'running' and st.get('frame_seq', 0) > 0: return st
-            time.sleep(2)
-        raise TimeoutError('environment did not reach "running" within %ds' % timeout)
+    def quiet(self, seq, react=2.0, still=0.8, cap=8.0):
+        """Wait for the reaction to an input: first a new frame, then `still` s without one. Some inputs change nothing, so the first wait
+        ends after `react` s, or after 3x the slowest reaction seen in this run if that is longer (10 s at most): this follows the real speed
+        of a loaded host, which fixed sleeps do not. Screens that never stop drawing go on `cap` s after the first frame."""
+        t0 = t_chg = time.time(); first = None; react = max(react, min(10.0, 3 * self.slowest)); poll = 0.08 * min(1.0, self.pace)
+        while True:
+            time.sleep(poll); now = time.time(); cur = self.status().get('frame_seq', 0)
+            if cur != seq:
+                seq = cur; t_chg = now
+                if first is None: first = now; self.slowest = max(self.slowest, now - t0)
+            if first is None:
+                if now - t0 > react * self.pace: return
+            elif now - first > cap * self.pace or now - t_chg > still * self.pace: return
 
-    def stable_screen(self, timeout=12, cell_tol=12.0):
-        """Screenshot once two grabs 0.7 s apart agree (animations done); the last one after `timeout` s anyway."""
-        prev = self.screen(); t0 = time.time()
-        while time.time() - t0 < timeout:
-            time.sleep(0.7); cur = self.screen()
-            if compare(prev, cur, cell_tol, 0.0)[0]: return cur
-            prev = cur
-        return prev
-
+    # ---- screen ----
     def screen(self, timeout=30):
-        """A non-blank screenshot; waits up to `timeout` s for the HMI to draw something."""
+        """A screenshot with a UI on it; waits up to `timeout` s for the HMI to draw one."""
         t0 = time.time()
         while True:
             try:
                 png = self.call('run/screen.png', raw=True)
-                if not is_blank(png): return png
-            except urllib.error.HTTPError as e:
-                if e.code != 404: raise
-            if time.time() - t0 > timeout:
-                raise RuntimeError('the screen stayed black for %ds (HMI not drawing; check the environment, logs/renderer.log)' % timeout)
-            time.sleep(0.5)
+                if not is_blank(png): self.size = cells(png)[:2]; return png
+            except urllib.error.HTTPError: pass                # 404: no frame yet
+            if time.time() - t0 > timeout * self.pace:
+                if self.health0: self.check_alive()            # a restarting HMI also leaves the screen empty: say so, and let the scene be retried
+                raise NoVerdict('no UI on the screen for %d s (black or background only): see logs/renderer.log of the environment' % (timeout * self.pace))
+            time.sleep(0.5 * self.pace)
+
+    def stable_screen(self, mask=(), cell_tol=12.0, timeout=15):
+        """(png, settled): a screenshot once three grabs 0.6 s apart agree outside the mask."""
+        prev = self.screen(); same = 0; t0 = time.time()
+        while time.time() - t0 < timeout * self.pace:
+            time.sleep(0.6 * self.pace); cur = self.screen()
+            same = same + 1 if compare(prev, cur, cell_tol, 0.0, mask)[0] else 0
+            if same == 2: return cur, True
+            prev = cur
+        return prev, False
+
+    def capture(self, profile, sc, cell_tol):
+        if not sc.get('no_home'): self.go_home(profile, cell_tol, verify=bool(sc['steps']))
+        for s in sc['steps']: self.step(s)
+        png, ok = self.stable_screen(sc_mask(profile, sc), cell_tol); self.check_alive()
+        if ok and is_home(sc): self.anchor = png, sc_mask(profile, sc)
+        return png, ok
+
+    def go_home(self, profile, cell_tol, verify=True):
+        """The home steps, again if they did not lead home: a loaded HMI may react to an input after the next one was sent, and counting
+        entries from the wrong place ends on another screen. Without a known home screen (`anchor`) it only waits for the screen to settle.
+        A home that never matches is left to the scenes to report."""
+        for _ in range(3 if verify and self.anchor else 1):
+            for s in profile['home']: self.step(s)
+            if not verify: return
+            mask = self.anchor[1] if self.anchor else profile.get('mask', ()); png, _ = self.stable_screen(mask, cell_tol)
+            if not self.anchor or compare(self.anchor[0], png, cell_tol, 0.01, mask)[0]: return
+            self.check_alive()
+
+    # ---- environment ----
+    def boot(self, env, timeout, cold):
+        """Bring the environment up. Returns True if this call started it (so that only then it may be stopped)."""
+        st = self.status(); self.env = env; started = False
+        if st.get('state') in ('booting', 'running'):
+            if st.get('env') != env: raise NoVerdict('this server is running %s; stop it or use another server (--port, --spawn)' % st.get('env'))
+            print('environment %s already %s%s' % (env, st['state'], ' (--cold ignored)' if cold else ''))
+        else:
+            who = used_elsewhere(env)
+            if who: raise NoVerdict('environment %s is in use by another IDEmu (pid %s): starting it here would break both' % (env, who))
+            self.call('env/%s/start' % env, {'cold': bool(cold)}, timeout=180); started = True
+        try:
+            t0 = time.time(); last = ''
+            while time.time() - t0 < timeout:
+                st = self.status()
+                if st.get('error') or st.get('state') not in ('booting', 'running'): raise NoVerdict('boot failed: %s' % (st.get('error') or st.get('state')))
+                msg = st.get('boot_step') or ''
+                if msg != last: print('  boot: %s %s%%' % (msg, st.get('boot_pct'))); last = msg
+                if st.get('state') == 'running' and st.get('frame_seq', 0) > 0: self.health0 = self.health(); return started
+                time.sleep(1)
+            raise NoVerdict('the environment did not reach "running" within %d s' % timeout)
+        except BaseException:
+            if started: self.stop()
+            raise
+
+    def stop(self):
+        try: self.call('env/%s/stop' % self.env, {}, timeout=90)
+        except (NoVerdict, OSError) as e: print('could not stop %s: %s' % (self.env, e))
 
 
-def wait_server(api, timeout=30):
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        try: api.status(); return
-        except (urllib.error.URLError, ConnectionError, OSError): time.sleep(0.5)
-    raise RuntimeError('no IDEmu server at %s' % api.base)
+def is_home(sc): return not sc['steps'] and not sc.get('no_home')
+
+
+def sc_mask(profile, sc): return list(profile.get('mask', ())) + list(sc.get('mask', ()))
+
+
+def used_elsewhere(env):
+    """pid of a VM already running this environment (any checkout: they share /tmp/idemu-<uid>/<env>), or None. iDrive 8 VMs also share one
+    RAM object, but the server that starts the second one is the one that reports that."""
+    if os.name == 'nt': return None
+    try: out = subprocess.run(['ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError): return None
+    return find_vm(out, '/idemu-%d/%s/' % (os.getuid(), env))
+
+
+def find_vm(ps_out, needle):
+    for line in ps_out.splitlines():
+        pid, _, cmd = line.strip().partition(' ')
+        if 'qemu-system' in cmd and needle in cmd: return pid
+    return None
+
+
+@contextlib.contextmanager
+def only_one(port):
+    """Two tests driving the same server would press each other's buttons."""
+    f = open(os.path.join(tempfile.gettempdir(), 'idemu-regression-%d.lock' % port), 'w')
+    try:
+        if fcntl:
+            try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: raise NoVerdict('another regression test is using the server on port %d' % port)
+        yield
+    finally: f.close()
+
+
+def server_up(api):
+    try: urllib.request.urlopen(api.base + '/api/run/status', timeout=5).read(); return True
+    except (OSError, http.client.HTTPException): return False
+
+
+# ---- references ---------------------------------------------------------------------------------------------------------
+def write(path, data):
+    with open(path + '.tmp', 'wb') as f: f.write(data)
+    os.replace(path + '.tmp', path)
+
+
+def fingerprint(profile_name, env):
+    """What the references depend on besides the code under test."""
+    c = env.get('coding') or {}
+    return {'profile': profile_name, 'language': c.get('language'), 'display': c.get('display'), 'hmi_version': c.get('hmi_version')}
+
+
+def in_git(path):
+    """The git work tree that would track files in `path`, or None (ignored paths are fine)."""
+    d = os.path.abspath(path)
+    while not os.path.exists(d): d = os.path.dirname(d)
+    try:
+        r = subprocess.run(['git', '-C', d, 'rev-parse', '--show-toplevel'], capture_output=True, text=True)
+        if r.returncode: return None
+        probe = os.path.join(os.path.abspath(path), 'home.png')
+        return None if subprocess.run(['git', '-C', d, 'check-ignore', '-q', probe]).returncode == 0 else r.stdout.strip()
+    except OSError: return None
+
+
+def run_scene(api, profile, sc, ref, a):
+    """One scene with retries -> 'PASS' | 'FLAKY' | 'FAIL' | 'UNSTABLE'."""
+    mask = sc_mask(profile, sc); res = 'UNSTABLE'; note = ''; fail = ref[:-4] + '.FAILED.png'
+    with open(ref, 'rb') as f: want = f.read()
+    for n in range(a.retries + 1):
+        try: png, settled = api.capture(profile, sc, a.cell_tol)
+        except HmiRestarted:
+            if n == a.retries: raise
+            print('  %s: the HMI restarted, trying again' % sc['name']); api.recover(); continue
+        ok, bad, mx, box = diff(want, png, a.cell_tol, a.max_bad, mask)
+        note = 'different cells %.1f%% (max luma delta %.0f)' % (bad * 100, mx)
+        if ok:                                                 # a match is a match, even if something small still moves
+            if os.path.exists(fail): os.unlink(fail)
+            res = 'FLAKY' if n else 'PASS'; break
+        res = 'FAIL' if settled else 'UNSTABLE'; write(fail, png)
+        if box: note += ' in x %.2f-%.2f y %.2f-%.2f' % (box[0], box[2], box[1], box[3])
+        if n < a.retries: print('  %s: %s %s, trying again' % (sc['name'], res, note))
+    print('%-8s %-14s %s' % (res, sc['name'], note)); return res
+
+
+def store_scene(api, profile, sc, ref, a):
+    """Store a reference only if two independent visits to the scene give the same settled screen."""
+    mask = sc_mask(profile, sc); prev = None; why = ''
+    for n in range(a.retries + 2):
+        try: png, settled = api.capture(profile, sc, a.cell_tol)
+        except HmiRestarted as e: prev = None; why = str(e); api.recover(); continue
+        if not settled: prev = None; why = 'the screen never settles (mask the moving part)'; continue
+        if prev is not None:
+            ok, bad, _, _ = diff(prev, png, a.cell_tol, a.max_bad, mask)
+            if ok:
+                write(ref, png); fail = ref[:-4] + '.FAILED.png'
+                if os.path.exists(fail): os.unlink(fail)
+                print('STORED   %-14s %s' % (sc['name'], ref)); return 'STORED'
+            why = 'two visits differ in %.1f%% of the cells' % (bad * 100)
+        prev = png
+    print('UNSTABLE %-14s not stored: %s' % (sc['name'], why)); return 'UNSTABLE'
+
+
+def test(api, a):
+    env = api.call('env/%s' % a.env); name = a.profile or (None if a.scenes else pick_profile(env))
+    profile = dict(PROFILES[name]) if name else {'home': []}
+    if a.scenes:
+        with open(a.scenes) as f: d = json.load(f)
+        profile.update(d if isinstance(d, dict) else {'scenes': d})
+    scenes = profile['scenes']
+    if a.only:
+        want = a.only.split(','); unknown = set(want) - {s['name'] for s in scenes}
+        if unknown: raise NoVerdict('unknown scene(s) %s; this profile has %s' % (', '.join(sorted(unknown)), ', '.join(s['name'] for s in scenes)))
+        scenes = [s for s in scenes if s['name'] in want]
+    refs = a.refs or os.path.join(os.path.expanduser('~'), '.idemu-regression', a.env); repo = in_git(refs)
+    if repo: raise NoVerdict('--refs %s is tracked by the git repository %s: HMI screenshots are firmware-derived and must stay out of git' % (refs, repo))
+    os.makedirs(refs, exist_ok=True); path = lambda s: os.path.join(refs, s['name'] + '.png')
+    meta_f = os.path.join(refs, 'meta.json'); fp = fingerprint(name or 'custom', env)
+    if not a.update:                                           # before the boot: these need no VM
+        missing = [s['name'] for s in scenes if not os.path.exists(path(s))]
+        if missing: raise NoVerdict('no reference for %s in %s: run once with --update' % (', '.join(missing), refs))
+        if os.path.exists(meta_f):
+            with open(meta_f) as f: old = json.load(f)
+            if old != fp: raise NoVerdict('the references are for another configuration (%s, now %s): run --update' % (old, fp))
+    started = api.boot(a.env, a.boot_timeout, a.cold)
+    try:
+        time.sleep(a.settle * a.pace)
+        try: api.screen(timeout=60)
+        except HmiRestarted: api.recover()
+        for sc in profile['scenes']:                           # comparing: the stored home screen says whether the home steps worked
+            if is_home(sc) and not a.update and os.path.exists(path(sc)):
+                with open(path(sc), 'rb') as f: api.anchor = f.read(), sc_mask(profile, sc)
+        res = [(store_scene if a.update else run_scene)(api, profile, sc, path(sc), a) for sc in scenes]
+        if a.update and 'STORED' in res: write(meta_f, json.dumps(fp, indent=1).encode())
+    finally:
+        if started and (a.stop or a.spawn): api.stop()
+    print('%s [%s]: %s' % (a.env, name or 'custom', ', '.join('%d %s' % (res.count(r), r) for r in sorted(set(res)))))
+    return 1 if 'FAIL' in res else 2 if 'UNSTABLE' in res else 0
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--env', required=True, help='environment id, e.g. f30-bmw')
     ap.add_argument('--port', type=int, default=8765)
-    ap.add_argument('--spawn', action='store_true', help='start the IDEmu server on --port (and stop it at the end)')
+    ap.add_argument('--spawn', action='store_true', help='start a private IDEmu server on --port and stop it (and the environment) at the end')
+    ap.add_argument('--profile', choices=sorted(PROFILES), help='default: from the environment')
+    ap.add_argument('--scenes', help='JSON file: a scene list, or an object with "home", "mask" and "scenes"')
+    ap.add_argument('--only', help='comma-separated scene names')
     ap.add_argument('--refs', help='reference directory (default ~/.idemu-regression/<env>)')
     ap.add_argument('--update', action='store_true', help='store the captures as the new references')
-    ap.add_argument('--scenes', help='JSON file with the scene list')
-    ap.add_argument('--only', help='comma-separated scene names')
+    ap.add_argument('--retries', type=int, default=2, help='extra attempts per scene (default 2)')
+    ap.add_argument('--pace', type=float, default=1.0, help='multiply every wait (2 = a host twice as slow)')
     ap.add_argument('--boot-timeout', type=int, default=600)
     ap.add_argument('--settle', type=float, default=3.0, help='seconds to wait after boot before the first scene')
-    ap.add_argument('--cold', action='store_true', help='cold boot (no snapshot)')
+    ap.add_argument('--cold', action='store_true', help='cold boot (this rewrites the environment snapshot)')
     ap.add_argument('--cell-tol', type=float, default=12.0, help='luma change (0-255) a grid cell may show before it counts as different')
-    ap.add_argument('--max-bad', type=float, default=0.03, help='fraction of different cells tolerated')
-    ap.add_argument('--stop', action='store_true', help='stop the environment when done')
+    ap.add_argument('--max-bad', type=float, default=0.01, help='fraction of different cells tolerated')
+    ap.add_argument('--stop', action='store_true', help='stop the environment at the end, if this run started it')
     a = ap.parse_args(argv)
-
-    refs = a.refs or os.path.join(os.path.expanduser('~'), '.idemu-regression', a.env)
-    os.makedirs(refs, exist_ok=True)
-    scenes = json.load(open(a.scenes)) if a.scenes else DEFAULT_SCENES
-    if a.only: scenes = [s for s in scenes if s['name'] in a.only.split(',')]
-    api = Api('http://127.0.0.1:%d' % a.port); proc = None
+    api = Api('http://127.0.0.1:%d' % a.port, a.pace); proc = None
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    rc = 0
     try:
-        if a.spawn:
-            proc = subprocess.Popen([sys.executable, '-m', 'idemu', 'gui', '--port', str(a.port), '--no-browser'], cwd=root)
-        wait_server(api)
-        api.boot(a.env, a.boot_timeout, a.cold)
-        time.sleep(a.settle)
-        for sc in scenes:
-            for s in sc['steps']: api.step(s)
-            png = api.stable_screen(cell_tol=a.cell_tol); ref = os.path.join(refs, sc['name'] + '.png')
-            if a.update or not os.path.exists(ref):
-                open(ref, 'wb').write(png); print('STORED  %s -> %s' % (sc['name'], ref)); continue
-            ok, bad, mx = compare(open(ref, 'rb').read(), png, a.cell_tol, a.max_bad, sc.get('mask', ()))
-            print('%s  %-14s different cells %.1f%% (max luma delta %.0f)' % ('PASS' if ok else 'FAIL', sc['name'], bad * 100, mx))
-            if not ok:
-                rc = 1; fail = os.path.join(refs, sc['name'] + '.FAILED.png'); open(fail, 'wb').write(png)
-        if a.stop: api.call('env/%s/stop' % a.env, {})
-    except (RuntimeError, TimeoutError, urllib.error.URLError, OSError, ValueError) as e:
-        print('ERROR: %s' % e); rc = 2
+        with only_one(a.port):
+            if a.spawn:
+                if server_up(api): raise NoVerdict('--spawn: a server is already running on port %d' % a.port)
+                proc = subprocess.Popen([sys.executable, '-m', 'idemu', 'gui', '--port', str(a.port), '--no-browser'], cwd=root)
+            t0 = time.time()
+            while not server_up(api):
+                if time.time() - t0 > (30 if proc else 3) or (proc and proc.poll() is not None): raise NoVerdict('no IDEmu server at %s' % api.base)
+                time.sleep(0.5)
+            return test(api, a)
+    except (NoVerdict, OSError, ValueError, KeyError) as e:
+        print('ERROR: %s' % (e if not isinstance(e, KeyError) else 'missing field %s' % e)); return 2
     finally:
-        if proc: proc.terminate()
-    return rc
+        if proc:
+            proc.terminate()
+            try: proc.wait(30)
+            except subprocess.TimeoutExpired: proc.kill()
 
 
 if __name__ == '__main__':
