@@ -500,6 +500,7 @@ class Runtime:
             self.gps = gps.GpsSim(can=self.can, tcp_port=net.get('gps_port')); self.gps.start()
             self.map = mapsvc.MapService(self.ctl, self.gps, catalog.load_settings()); self.map.start()
             if getattr(self, 'v850', None): self.v850.bridge.car.map = self.map
+            if getattr(self, 'v850', None): self.v850.bridge.car.lang = (self.env.get('coding') or {}).get('language', 'en')
             if getattr(self, 'v850', None): self.v850.bridge.car.gps = self.gps; self.v850.bridge.car.attach_can(self.can)      # dados do carro -> HMI (MOST, ponte do canal 25)
             # Canal de arquivos CAN/GPS no guest (/var/idemu/{can,gps}, UART1): ninguém no guest o consome desde que os dados chegam ao HMI pelo MOST
             # (idemu/most.py) e, ligado, ele derruba o `most` (ver docs/V850.md) -> só com IDEMU_DATA_CHANNEL=1.
