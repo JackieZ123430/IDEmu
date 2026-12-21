@@ -218,6 +218,7 @@ class V850Tests(unittest.TestCase):
                 self.sent.append(frame)
         link = Link()
         b = most.MostBridge(link)
+        self.addCleanup(b.stop)
         b.subs[(0xCD, 3)] = {0x20b: 0x100}
         os.environ['IDEMU_MOST_RATE'] = '1000'
         try:
@@ -239,6 +240,7 @@ class V850Tests(unittest.TestCase):
             def log(self, *a): pass
             def send(self, chan, frame): pass
         b = most.MostBridge(Link())
+        self.addCleanup(b.stop)
         sent = []
         b.send_most = sent.append
         notif = most.MostMessage(0x100, 0x200, 0x52, 0, 1, most.MostMessage.OP_SET, bytes((1, 1, 0, 0x0C, 0xEC)))
@@ -257,6 +259,7 @@ class V850Tests(unittest.TestCase):
             def log(self, *a): pass
             def send(self, chan, frame): pass
         b = most.MostBridge(Link())
+        self.addCleanup(b.stop)
         sent = []
         b.send_most = sent.append
         def frame(m):
