@@ -22,6 +22,9 @@ That is what makes the HMI see valid coding. The profile that this is built and 
 
 Create it in the app with **New environment -> iDrive 7**, pointing at a PSdZData that has those SWFL packages.
 
+An open contribution, [PR #29](https://github.com/herrbimmer/IDEmu/pull/29) (not merged), lets a new center-screen environment start from a `rawcodingdata` capture of a head unit running the same HMI version,
+instead of the generic touch-enabled profile. It is the closest thing to using your car's own coding.
+
 ## About SWFK `00005CCA`
 
 IDEmu builds from the SWFL packages listed above; it does not use a SWFK `00005CCA`. If your `HmiMain3D` 030.016.002 came from that package, its binary may differ from the SWFL one the patches

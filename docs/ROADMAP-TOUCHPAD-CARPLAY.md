@@ -18,10 +18,15 @@ Out of scope as the issue says: a real iPhone (MFi chip).
 
 ## Controller touchpad (issue #11)
 
-What exists: synthetic `CTouchData` delivery to `CTouchDataClient` from the shim for the screen touch (`docs/TOQUE.md`, `src/shim/hook.c`); the coding already has `ZBE_TOUCH`, `ZBE_TOUCH_SPELLER` (`idemu/codegen.py`).
+What exists: `touch_send` in `src/shim/hook.c` already builds a `CTouchData` and hands it to `CTouchDataClient::forwardTouchData` for the screen (command `40 state x|y<<16 time`, `docs/TOQUE.md`).
+The coding already sets `ZBE_TOUCH` and `ZBE_TOUCH_SPELLER` (`idemu/codegen.py`), and the virtual V850 already registers FBlock `0xE5` instance 1.
+
 What is missing, in order:
-1. Touchpad events: a second entry in the shim that feeds `CTouchPadService` with `CTouchData` origin 3, with two finger slots (hook point and struct layout need to be found in the HMI, e.g. with `tools/dev/armrefs.py`).
-2. API + UI: `POST /api/input/touchpad` (`finger`, `x`, `y`, `down`) and a touchpad card in the controller section, shown only if the environment coding has `ZBE_TOUCH`.
-3. Handwriting: answer the FktIDs Get of `CccsCharacterRecognition2` (FBlock `0xE5`, instance 1; ID `0xC45` for candidates) in `idemu/most.py`, so the HMI subscribes; then send candidate lists from a recognizer.
-   The host recognizer should be optional (macOS Vision / Windows ink / none) with a clean "no recognizer" state, as the issue asks.
-Step 3's MOST part is testable on the existing MOST bridge (`POST /api/most/send` already injects messages) and is the safest first piece.
+1. **One finger on the touchpad.** In `touch_send` the origin is fixed at 1 in two places: the last constructor argument, and the key that `touch_enable` switches on in the service's origin map. The touchpad is origin 3
+   (from the issue), so both become a parameter. The coordinate range the HMI expects from the touchpad is unknown and must be read from the HMI or measured.
+2. **Two fingers.** The finger vector takes 10-byte entries, so a second entry with its own id is enough on the shim side; the command format needs a second pair of coordinates.
+3. **API and UI.** `POST /api/input/touchpad` (`finger`, `x`, `y`, `down`) and a touchpad card in the controller section, shown only when the coding has `ZBE_TOUCH`.
+4. **Handwriting.** `MostBridge.on_most` (`idemu/most.py`) answers Notification and, for the map, Get; a Get of the FktIDs (`0x000`) on `E5.1` is only logged, so the HMI never subscribes to
+   `CccsCharacterRecognition2` (`0xC45`). It needs the FktIDs reply, whose list encoding must be checked against the HMI's decoder, and the payload layout of `0xC45`, which is not documented here. Recognition on the host is optional.
+
+Every step changes what the HMI receives, so each needs a boot of an iDrive 6 environment to verify; steps 1 and 2 also need the shim rebuilt.

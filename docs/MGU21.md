@@ -5,10 +5,15 @@ the work in the issue (x86-64 Linux 4.14 MGU21, partially rendering) is a separa
 
 1. **Architecture.** MGU21 is x86-64, so the closest model is the one iDrive 7 uses (`idemu/mgu7.py`: QEMU x86-64, PCI shared-memory GL ring, `idemu-wl`), not the aarch64 route of `idemu/mgu.py`.
    Keep the MGU21 environment separate (as you did); it needs its own builder and runtime class.
-2. **Input path in Hmi8 (MGU22).** Touch is a real `uinput` touchscreen named `cid-touchscreen` (`src/mgu22/idemuinput.c`); the HMI picks it up through `HMI_TOUCH_INPUT_DEVICE` (see `tools/mgu/guest_boot.sh`),
-   i.e. **not** through `wl_pointer`. Delivering `wl_pointer` events to the client is therefore expected to change nothing. Controller buttons and the rotor are **not** keyboard events there:
-   `libidemuhmi.so` (`src/mgu22/hmihook.c`) calls `CHmiCCSDevice` on the HMI's main thread, from `CHmiGraphicsMainloop::onFrameTimer`. The mapping of buttons is whatever that class
-   exposes in your MGU21 `Hmi8`; locate the same symbols (the binary exports ~211k functions in `dynsym`) before assuming iDrive 7's key table (`KEYS` in `mgu7.py`, valid for `HmiMain3D` 030.016.002 only).
+2. **Input path in Hmi8 (measured on MGU22).** Neither path uses Wayland input:
+   * **Touch** is a real multitouch `uinput` device named `cid-touchscreen` (`src/mgu22/idemuinput.c`), passed to the HMI in `HMI_TOUCH_INPUT_DEVICE`. `wl_pointer` events reaching the client do nothing there.
+   * **The controller** is not a keyboard. `src/mgu22/hmihook.c` (preloaded) calls the HMI's own `CHmiCCSDevice` from its main thread, inside `CHmiGraphicsMainloop::onFrameTimer`:
+     `dispatchKeyEvent(code, pressed, ...)` for the buttons and `processRotaryAction(position, sequence, ...)` for the knob. The position is a 16-bit **absolute** value; the first one only sets the reference.
+     Button codes, the same as in the web UI: 1 MENU, 2 BACK, 3 OPTION, 4 MEDIA, 5 MAP, 6 COM, 7 NAV, 8 push, 9 up, 10 down, 11 left, 12 right.
+   * **The HMI drops input while it thinks the display is not in use.** This is a likely reason for "events arrive, nothing happens". The hook therefore makes `CHmiCCSDevice::isHMIInUse()` return 1 and sets
+     the byte at `+0x1a` of `CHmiDisplayAndEarlyVideoInputHandler` before `onTouchEvent` and `onCCSKeyEvent`. Check these two first on MGU21; that offset is from the MGU22 binary and may differ.
+   The iDrive 7 key table (`KEYS` in `idemu/mgu7.py`) is for `HmiMain3D`, not `Hmi8`. Look the symbols up in your binary: MGU22's `Hmi8` exports them in `dynsym`, with the mangled names listed in `hmihook.c`,
+   whose trampolines are ARM64 and need an x86-64 version.
 3. **`systemCompositorSetRectangle: system compositor is not available`.** On MGU22 the Wayland side is replaced by `idemuwl.c`, which implements only `wl_compositor`, `ivi_application`, `ivi_controller` and
    `wl_output`; the HMI renders through RAMSES onto that. The RAMSES message means the `ivi-controller`/system-compositor service the HMI expects is absent; I have not looked at
    that message on MGU22, so treat it as a lead, not as a proven cause of "no input".

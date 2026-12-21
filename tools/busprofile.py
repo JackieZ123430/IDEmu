@@ -22,8 +22,9 @@ def load(path):
             r = parse_candump_line(line)
             if not r: continue
             ts, cid, data, ext = r
-            e = out.setdefault((cid, ext), {'n': 0, 'ts': [], 'dlc': collections.Counter(), 'min': [255] * 8, 'max': [0] * 8, 'last': b''})
+            e = out.setdefault((cid, ext), {'n': 0, 'ts': [], 'dlc': collections.Counter(), 'min': [255] * 8, 'max': [0] * 8, 'last': b'', 'b0': set()})
             e['n'] += 1; e['ts'].append(ts); e['dlc'][len(data)] += 1; e['last'] = data
+            if data: e['b0'].add(data[0])
             for i, b in enumerate(data):
                 if b < e['min'][i]: e['min'][i] = b
                 if b > e['max'][i]: e['max'][i] = b
@@ -48,7 +49,10 @@ def diag(prof):
     for (cid, ext), e in sorted(prof.items()):
         if ext or not 0x600 <= cid <= 0x6FF: continue
         res.append('%s  n=%d  ultimo=%s  (%s)' % (fmt_id(cid), e['n'], e['last'].hex(),
-                   'testador -> ECU 0x%02X' % e['last'][0] if cid == 0x6F1 and e['last'] else 'resposta da ECU 0x%02X' % (cid - 0x600)))
+                   'testador -> ECUs ' + ' '.join('0x%02X' % b for b in sorted(e['b0'])) if cid == 0x6F1 else 'resposta da ECU 0x%02X' % (cid - 0x600)))
+    asked = prof.get((0x6F1, False), {'b0': ()})['b0']
+    mute = [b for b in sorted(asked) if (0x600 + b, False) not in prof and b < 0xF0 and b not in (0xDF, 0xEF)]      # endereços funcionais (todas as ECUs) não são uma ECU muda
+    if mute: res.append('chamadas sem resposta: ' + ' '.join('0x%02X' % b for b in mute))
     return res
 
 

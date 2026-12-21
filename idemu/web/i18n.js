@@ -1465,6 +1465,7 @@ window.IDE = window.IDE || {};
     ['qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 MINGW64', 'qemu-system-aarch64.exe not found in bin/: build it with "bash tools/qemu/build-aarch64-windows.sh" in the MSYS2 MINGW64 shell'],
     ['(emulação TCG: pode levar vários minutos)', '(TCG emulation: it can take several minutes)'],
     ['Iniciando o HMI do iDrive 8 (parece parado: veja logs/boot-diag.txt)', 'Starting the iDrive 8 HMI (looks stuck: see logs/boot-diag.txt)'],
+    ['o servidor de tela do guest (idemuwl) terminou e o HMI não tem onde desenhar; veja logs/boot-diag.txt', 'the guest display server (idemuwl) exited and the HMI has nowhere to draw; see logs/boot-diag.txt'],
     ['o HMI não desenhou em %d minutos; veja logs/boot-diag.txt e logs/console.log', 'the HMI did not draw within %d minutes; see logs/boot-diag.txt and logs/console.log'],
     ['o HMI não desenhou em %d minutos; veja logs/console.log', 'the HMI did not draw within %d minutes; see logs/console.log'],
     ['mguhost.exe não encontrado em bin/: compile com "bash src/mgu22/build-windows.sh host" no shell MSYS2 MINGW64', 'mguhost.exe not found in bin/: build it with "bash src/mgu22/build-windows.sh host" in the MSYS2 MINGW64 shell'],

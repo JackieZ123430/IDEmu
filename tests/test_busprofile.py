@@ -18,9 +18,14 @@ class BusProfileTest(unittest.TestCase):
         self.assertEqual(e['n'], 5); self.assertAlmostEqual(busprofile.period_ms(e['ts']), 100, delta=1)
         self.assertIn('cV', busprofile.row((0x1A0, False), e))
 
+    def test_diag_lists_every_ecu_and_who_is_silent(self):
+        with open(self.a, 'a') as f: f.write('(12.0) can0 6F1#40023E00\n(12.1) can0 6F1#DF023E00\n')
+        d = '\n'.join(busprofile.diag(busprofile.load(self.a)))
+        self.assertIn('ECUs 0x40 0x63 0xDF', d); self.assertIn('sem resposta: 0x40', d); self.assertNotIn('resposta: 0x40 0xDF', d)
+
     def test_diag_and_diff(self):
         d = busprofile.diag(busprofile.load(self.a))
-        self.assertTrue(any('ECU 0x63' in x for x in d)); self.assertTrue(any('0x63' in x and 'resposta' in x for x in d))
+        self.assertTrue(any('ECUs 0x63' in x for x in d)); self.assertTrue(any('0x63' in x and 'resposta' in x for x in d))
         self.assertEqual(sorted(set(busprofile.load(self.a)) - set(busprofile.load(self.b))), [(0x663, False), (0x6F1, False)])
 
 

@@ -1,13 +1,30 @@
 # What a head unit says on the bus, and "ISTA says the CIC is missing"
 
-Issue #24 asked for a list of the payloads the CIC sends and expects, and for a tool to analyse captures. Honest scope: IDEmu emulates the **head unit's software** (HMI plus its MOST/SOME-IP
-peers), not the car's buses, so it has no recording of what a real CIC transmits and does not contain a table of K-CAN/D-CAN payloads. What exists, and what is new:
+Issue #24 asked for a list of the payloads the CIC sends and expects, and for a tool to analyse captures. IDEmu runs the **head unit's software**, so it can show what the CIC's
+HMI says and expects over **MOST**. It has no recording of a real car's CAN, so there is no table of CAN payloads here.
 
-## What the repo already documents
+## What the CIC's HMI sends and expects over MOST (measured)
+
+Measured on CIC firmware `008_090_002`; details in `docs/CIC.md`.
+
+* **Telegram, as the HMI's software sees it:** `[0..1]` size, `[2]` = 2, `[4..5]` source address, `[6]` FBlock, `[7]` instance, `[8..9]` FktID, `[10]` OpType (`0x00` Set, `0x0C` Status), `[11]` = 1, then data.
+* **iDrive controller (FBlock `E5.1`), full payloads:**
+
+  | FktID | Direction | Data |
+  |---|---|---|
+  | `C10` rotary encoder | to the HMI | `01 1D cnt pos_hi pos_lo 1E 00` (absolute position; the HMI moves by the difference) |
+  | `C20` push button | to the HMI | `01 1D cnt state dir field bits` (field `1E` = push, `1D` = tilt, `00` = keys: 1 MENU, 2 BACK, 4 OPTION, 8 RADIO, 16 CD, 32 NAV, 64 TEL) |
+  | `C30` encoder config | from the HMI, `Set` | `1D 01 nn 00 00 00 7F FF 1E`; answer `01 1D nn 00`, and only then does the rotary encoder work |
+
+* **What else it subscribes to:** 27 FBlocks were announced and the FktIDs it asked for recorded: the table under "Dados do veículo" in `docs/CIC.md` (for example `40.1` is the radio, `32.1` the CD).
+  The payload format of most of those is still unknown.
+* **Repeat it on your firmware:** `tools/cic/mostscan.py` with a running CIC; `GET /api/most/seen` lists every telegram the HMI sent, and `POST /api/most/send` injects one.
+
+## Other tables in the repo
 
 | Topic | Where |
 |---|---|
-| MOST functions the HMI uses/serves per FBlock (device, FktID, name) | `idemu/data/hmi_most_map.json`, `idemu/data/hmi_most_subscriptions.json`, `tools/hmi_most_map.py`, `tools/cic/mostscan.py` |
+| MOST functions of the **NBT Evo** HMI (not the CIC) per FBlock (device, FktID, name) | `idemu/data/hmi_most_map.json`, `idemu/data/hmi_most_subscriptions.json`, `tools/hmi_most_map.py` |
 | What the HMI sends to the cluster/HUD (FBlock `0xE0`/`0xE1`) and the `0xE5` central-control FBlock | `docs/CLUSTER_HUD.md`, `docs/CIC.md` |
 | The V850 gateway/IPC channels and the message format | `docs/V850.md`, `docs/V850_FIRMWARE.md` (gateway firmware: SGW/DGW signal and diagnostic gateway, `DiagRouter`) |
 | The virtual CAN signals IDEmu feeds to its own cluster panel (own database, not the car's) | `idemu/data/can_signals.json` |
@@ -26,7 +43,7 @@ Summarises a `candump` log (`(ts) can0 1A0#...`, the same format the IDEmu CAN t
 
 ```bash
 python3 tools/busprofile.py capture.log           # per ID: count, median period, DLC, which bytes vary
-python3 tools/busprofile.py capture.log --diag    # only 0x600-0x6FF: tester -> ECU and the ECU answers
+python3 tools/busprofile.py capture.log --diag    # only 0x600-0x6FF: ECUs the tester asked, who answered, who stayed silent
 python3 tools/busprofile.py with.log --diff without.log   # IDs the removed module used to send
 ```
 

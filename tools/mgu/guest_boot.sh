@@ -19,13 +19,20 @@ mkdir -p /run/etc /var/run/dbus /run/dbus /var/data/pim; printf 'ECU=MGU_02_L\nH
 (LD_LIBRARY_PATH=/usr/lib dbus-daemon --system --fork > /tmp/dbus.log 2>&1; LD_LIBRARY_PATH=/usr/lib dbus-daemon --session --address=unix:path=/run/dbus/session --fork >> /tmp/dbus.log 2>&1)
 daemon() { n=$1; shift; (cd /; VSOMEIP_APPLICATION_NAME=$n ECU=MGU_02_L HWVAR=highf DBUS_SESSION_BUS_ADDRESS=unix:path=/run/dbus/session LD_LIBRARY_PATH=${XLD:+$XLD:}$H/lib/wicome:$H/lib/cinemo:$H/lib:/opt/ext/rootfs/usr/lib:/usr/lib CINEMO_PLUGIN_INIT=$H/lib/cinemo COMMONAPI_CONFIG=/etc/conn_commonapi.ini COMMONAPI_DBUS_CONFIG=/etc/conn_commonapi-dbus.ini exec "$@" > /tmp/d_$n.log 2>&1) & }
 insmod /lib/modules/5.15.123/kernel/drivers/input/evdev.ko; insmod /lib/modules/5.15.123/kernel/drivers/input/misc/uinput.ko
-LD_LIBRARY_PATH=/usr/lib /idemu/idemuinput > /tmp/input.log 2>&1 &
-sleep 1
-for e in /sys/class/input/event*; do [ "$(cat $e/device/name)" = cid-touchscreen ] && export HMI_TOUCH_INPUT_DEVICE=/dev/input/$(basename $e); done
+# auxiliares do IDEmu: se um terminar, o console diz qual e por quê (sem o idemuwl o HMI não desenha nunca; sem o idemuinput não há toque)
+helper() { n=$1; shift; ("$@" > /tmp/$n.log 2>&1; r=$?; : > /tmp/$n.dead; echo "IDEMU-HELPER-EXIT $n status=$r $(tail -n 2 /tmp/$n.log | tr '\n' ' ')") & }
+# espera até 30 s por um auxiliar ficar pronto: um `sleep 1` fixo não basta num host lento (TCG no Windows, issue #30)
+waithelper() { n=$1; shift; i=0; while ! "$@"; do if [ -e /tmp/$n.dead ] || [ $i -ge 30 ]; then echo "IDEMU-HELPER-MISSING $n ${i}s"; return 1; fi; sleep 1; i=$((i+1)); done; }
+findtouch() { for e in /sys/class/input/event*; do if [ "$(cat $e/device/name 2>/dev/null)" = cid-touchscreen ]; then export HMI_TOUCH_INPUT_DEVICE=/dev/input/$(basename $e); return 0; fi; done; return 1; }
+haswayland() { [ -S $XDG_RUNTIME_DIR/wayland-0 ]; }
+LD_LIBRARY_PATH=/usr/lib; export LD_LIBRARY_PATH
+helper idemuinput /idemu/idemuinput
+waithelper idemuinput findtouch
 echo "toque em $HMI_TOUCH_INPUT_DEVICE"
 HMILOG=""; grep -q idemu.debug /proc/cmdline && HMILOG="-Ld -Ldl=info -Lo console"
 export LD_LIBRARY_PATH=/idemu:/usr/lib
-(/idemu/idemuwl > /tmp/wl.log 2>&1 &); sleep 1
+helper idemuwl /idemu/idemuwl
+waithelper idemuwl haswayland
 export LD_LIBRARY_PATH=/idemu:$H/lib/hmi:$H/lib:/opt/ext/rootfs/usr/lib:/usr/lib
 # pen drive virtual: o usbDaemon e o NodeStateManager do firmware, com um udisks falso (idemuusb) e os arquivos vindos do host
 USB=0; grep -q idemu.usb /proc/cmdline && USB=1  # pilha de USB experimental (IDEMU_MGU_USB=1), ver docs/PENDRIVE.md
@@ -63,9 +70,10 @@ while :; do
   if [ -n "$P" ] && [ "$rss" = "$last" ]; then same=$((same+1)); else same=0; fi; last="$rss"
   if [ $same -eq 4 ] || { [ $same -gt 4 ] && [ $((same % 10)) -eq 4 ]; }; then
     echo "IDEMU-STALL begin same=$same"
+    for d in idemuwl idemuinput; do echo "-- $d.log"; tail -n 4 /tmp/$d.log 2>/dev/null; done
     echo "-- hmi.log"; tail -n 20 /tmp/hmi.log 2>/dev/null
     for d in mediaapp NavController persod devicemanager pim; do echo "-- d_$d.log"; tail -n 4 /tmp/d_$d.log 2>/dev/null; done
-    echo "-- wchan das threads do Hmi8"; for t in /proc/$P/task/*; do echo "$(cat $t/comm 2>/dev/null) $(cat $t/wchan 2>/dev/null) $(cut -d' ' -f3 $t/stat 2>/dev/null)"; done | sort | uniq -c | sort -rn | head -n 12
+    echo "-- wchan das threads do Hmi8"; for t in /proc/$P/task/*; do echo "$(cat $t/comm 2>/dev/null) $(cat $t/wchan 2>/dev/null) $(sed 's/.*) //' $t/stat 2>/dev/null | cut -c1)"; done | sort | uniq -c | sort -rn | head -n 12
     echo "-- loadavg $(cat /proc/loadavg) meminfo $(grep -E 'MemFree|MemAvailable' /proc/meminfo | tr -s ' \n' ' ')"
     echo "IDEMU-STALL end"
   fi

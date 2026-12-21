@@ -1,38 +1,45 @@
 # iDrive 8: boot that never finishes ("stuck at 95%")
 
-Issue #30 (Windows, x86 PC, iDrive 8 stops at 95% until the one-hour timeout).
+Issue #30 (Windows on an x86 PC): the bar stops at 95% until the one-hour timeout.
 
 ## What the 95% means
 
-The progress bar during an iDrive 8 boot is **a time estimate, not measured progress**: `MguRuntime._boot_thread` (`idemu/mgu.py`) raises it with the elapsed time and caps it
-at 95% (about 11 minutes on TCG, 1 minute on HVF/WHPX). It reaches 100% only when the renderer (`mguhost`) has written its **second frame** (`frame_seq() >= 2`). A bar
-parked at 95% therefore only says "the HMI has not drawn yet"; it does not say where the boot is.
+The bar is **a time estimate, not measured progress**: `MguRuntime._boot_thread` (`idemu/mgu.py`) raises it with the elapsed time and caps it at 95%. It reaches 100% only when the
+renderer (`mguhost`) has published its second frame. A bar parked at 95% only says that the HMI has not drawn yet.
 
-What the reporters measured (`IDEMU-HB` lines from the guest console): the HMI (`Hmi8`) is alive, 57 threads, `VmRSS` flat at ~604 MB for an hour, `qemu-system-aarch64.exe` at 3-5% CPU.
-That is a guest that is **idle and waiting**, not one that is computing slowly (a TCG guest that is still booting keeps a few cores busy). On macOS the same HMI draws about
-15 s after start and its RSS goes past 700 MB, so the Windows runs stop before the first frame. The logs shared in the issue were not enough to say what the HMI waits for.
+## What the reporter's logs show
 
-## What changed in the code (diagnostics only; no behaviour change)
+From the `console.log` and `renderer.log` posted in the issue (29 Nov 2026):
 
-* While booting, every 30 s the host writes **`<environment>/logs/boot-diag.txt`**: platform, acceleration (`tcg`/`whpx`/`hvf`), elapsed time, the renderer frame counter, whether QEMU
-  and the renderer are alive, free commit memory (Windows), the `IDEMU_*` variables, the guest milestones (coding applied, HMI started, HMI exits, last `IDEMU-HB`) and the last lines of
-  `console.log`, `renderer.log` and `qemu.log`. It is also written on any boot error and when the deadline expires.
-* Every 30 s the IDEmu console prints where the boot really is when it changes ("guest system still starting", "HMI started, waiting for the first frame", "HMI started but not drawing,
-  memory flat at N kB for 120 s", "the HMI died N times"); once the bar reaches 95% its text says "looks stuck: see logs/boot-diag.txt". The same hint is printed when the deadline
-  expires, and the timeout error names `logs/boot-diag.txt`.
-* In the guest (`tools/mgu/guest_boot.sh`, picked up on the next start, no image rebuild): when `Hmi8` is alive but its `VmRSS` has not changed for 2 minutes the console gets an
-  `IDEMU-STALL` block: the tail of `/tmp/hmi.log`, the tail of the `mediaapp`, `NavController`, `persod`, `devicemanager` and `pim` logs, where each `Hmi8` thread sleeps (`wchan`), load and free memory.
-  It repeats every 5 minutes.
-* `GET /api/logs?name=diag` returns `boot-diag.txt`.
+| Log | Seen | A boot that draws |
+|---|---|---|
+| `console.log`, touch line | `toque em` with **nothing after it** | `toque em /dev/input/eventN` |
+| `renderer.log`, channels | **one** `canal novo`, opened by a secondary thread (pid 216, tid 411) | three or more: touch (`idemuinput`), HMI commands (`libidemuhmi.so`), GL |
+| `renderer.log`, GL | no `ChooseConfig`, `CreateContext`, `superficie` or `quadro` | all of them |
+| `console.log`, `IDEMU-HB` | HMI alive, 57 threads, memory flat at 605208 kB, no `IDEMU-HMI-EXIT` | memory keeps moving |
 
-## What to send when it stalls
+So the renderer, ANGLE and QEMU were fine and did find a guest channel. The boot stops **inside the guest, before the HMI's first EGL call**:
 
-1. `logs/boot-diag.txt`, `logs/console.log` (the `IDEMU-STALL` block is in it), `logs/renderer.log`, `logs/qemu.log` from the environment folder.
-2. Start with `IDEMU_MGU_DLT=1` and, in a debug start (`tools/mgu/run.py --debug`), the HMI log goes to the console as well.
-3. Say which acceleration the diag file reports (`acceleração:`). On an x86 PC it is `tcg`; `whpx` only exists on Windows on ARM.
+* `idemuinput` (IDEmu's touchscreen helper) had not created its device when the boot script looked, **and never opened its channel in the whole hour**. It was therefore not just slow: it most
+  likely exited or never ran.
+* The HMI never asked EGL for anything. `idemuwl`, IDEmu's minimal Wayland server, is started the same way as `idemuinput`; without it the HMI has nowhere to draw. That it also failed
+  is the best explanation, but **it is not proven**: the old script sent the output of both helpers to files inside the guest, so the logs cannot say.
 
-## Related
+Both are executables that the image builder compiles on the user's PC. The one channel that was found most likely belongs to `libidemuhmi.so`, a shared library from the same build.
 
-`docs/IDRIVE8-MEDIAONOFF.md` (branch `investigate/idrive8-mediaonoff`) documents a different, already understood stall: the media stack waits for `mediaonoff`. That one does not stop the HMI
-from drawing on macOS (the Media menu just has no USB source), so it is **not** a proven cause of the Windows 95%; it is the best lead to compare against once an `IDEMU-STALL`
-dump is available (look for `mediaapp` lines in it).
+## What changed
+
+* `tools/mgu/guest_boot.sh` waited a fixed second for each helper. It now waits until the touch device and the Wayland socket exist (up to 30 s each), which matters on slow TCG hosts.
+* If a helper exits, the console says so with its status and last output: `IDEMU-HELPER-EXIT idemuwl status=...`. If one is not ready in time: `IDEMU-HELPER-MISSING`.
+* If `idemuwl` exits, the boot **fails at once with that reason** instead of waiting for an hour.
+* Every 30 s, and on any error, IDEmu writes `<environment>/logs/boot-diag.txt`: where the boot is, acceleration, processes, channels and GL state, and the end of the three logs. The home folder is
+  replaced by `~`. It is also at `GET /api/logs?name=diag`.
+* When the HMI's memory is flat for 2 minutes, the bar says "looks stuck: see logs/boot-diag.txt" and the guest prints an `IDEMU-STALL` block (helper, HMI and daemon logs, and where each HMI thread sleeps).
+
+The script is read at every start, so no image rebuild is needed. None of this was run on Windows; the shell block and the log analysis have unit tests, which use the reporter's log lines.
+
+## What to try and what to send
+
+1. Start again with this version and attach `logs/boot-diag.txt` and `logs/console.log`.
+2. If a helper exited, rebuild the iDrive 8 image. [PR #28](https://github.com/herrbimmer/IDEmu/pull/28) reports a working native Windows boot (i9-13900HX, firmware `007_023_004`), with the guest built by
+   Zig 0.15.2 through `IDEMU_MGU_ZIG`. It is the only Windows boot reported to work so far, so it is worth trying with that toolchain.
