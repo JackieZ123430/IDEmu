@@ -98,7 +98,9 @@ static u8 *app_pu;
 extern int clock_gettime(int,void*);
 /* power_set usa o ponteiro da tela inicial guardado no main unit (+MAIN_HOME_OFFSET). Num boot lento o HMI ainda não o tinha gravado quando os ticks acabavam (0 ou lixo) e a
    chamada derrubava o processo (SIGBUS/SIGSEGV), a cada reinício. Espera o ponteiro valer; depois de 60 s segue como antes, para não deixar a tela apagada para sempre. */
-static int power_ready(void){ static u32 t0; static int waiting; u32 ts[2]={0,0}; u8*pu=get_proc?get_proc():0; if(!pu) return 1; void*h=*(void**)(pu+MAIN_HOME_OFFSET); if(h==hook_home()) return 1;
+/* só espera se o código do próprio power_set lê o ponteiro nesse deslocamento (ldr rX,[r5,#MAIN_HOME_OFFSET]): num perfil com o valor errado, esperar seria 60 s de tela apagada */
+static int power_reads_home(void){ const u32*c=(const u32*)power_set; for(int i=0;c&&i<20;i++) if((c[i]&0xffff0fff)==(0xe5950000|MAIN_HOME_OFFSET)) return 1; return 0; }
+static int power_ready(void){ static u32 t0; static int waiting; u32 ts[2]={0,0}; u8*pu=get_proc?get_proc():0; if(!pu||!power_reads_home()) return 1; void*h=*(void**)(pu+MAIN_HOME_OFFSET); if(h==hook_home()) return 1;
   clock_gettime(2,ts); if(!waiting){ waiting=1; t0=ts[0]; br_logx("power: esperando a tela inicial",(u32)h,(u32)hook_home(),(u32)pu); } return ts[0]-t0>60; }
 static void auto_power_on(void){ static int t,done,failed; if(done||!hook_home()||++t<=AUTO_POWER_TICKS||!power_ready()) return; done=1;
   if(!get_proc||!power_set){ if(!failed++){ br_log("power: unresolved get_proc/power_set"); } return; }

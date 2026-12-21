@@ -63,12 +63,13 @@ A soak taken while the HMI was crash-looping (38 of 56 inputs without a frame) m
 **Power-on crash on a loaded host.** `auto_power_on()` called the HMI's `power_set` a fixed 200 ticks after the home screen registered. `power_set` reads the home pointer from `main unit + MAIN_HOME_OFFSET`;
 on a slow boot the HMI has not stored it yet (0 or garbage), so every instance died at `ip=002f6100` (SIGBUS/SIGSEGV) right after the `auto power on` log line. `power_ready()` in `src/shim/hook.c`
 now waits until that pointer is the home object (after 60 s it goes ahead as before). Forcing the race with 1 tick instead of 200: without the wait 4 crashes in 75 s, with it 0 and the menu comes up.
-Checked on iDrive 5 only; the iDrive 6 and 18-03 profiles run the same code but were not booted.
+The wait only applies when `power_set`'s own code loads
+the pointer from that offset, so a profile with another layout keeps the old behaviour. Booted on iDrive 5 only; iDrive 6 and the 18-03 profile were not.
 
 **glhost memory.** Two separate things:
-- Leak, fixed: the shim's GL ids restart at 1 with each HmiMain3D, and glhost overwrote the id map without deleting the old objects, so every HMI restart leaked its textures, buffers and programs.
+- Leak, fixed: the shim's GL ids restart at 1 with each HmiMain3D, and glhost overwrote the id map without deleting the old objects, so every HMI restart leaked its textures, buffers and programs. An old object is now freed when its id comes back, so the total is bounded by the peak rather than cleared at each restart.
   Footprint over two restarts: 65 -> 73 -> 94 MB before, 116 -> 109 -> 119 MB after, with the number of live objects unchanged.
-- Not a leak: during use the footprint follows the menus the HMI has loaded. 12 minutes of input: 50 -> 77 -> 136 -> 137 live textures, 72 -> 68 -> 113 -> 117 MB. A `glshot.req` now also logs the live object counts.
+- During use the footprint follows the menus the HMI has loaded; no glhost leak was seen, and live textures levelled off in the last 3 of 12 minutes. 12 minutes of input: 50 -> 77 -> 136 -> 137 live textures, 72 -> 68 -> 113 -> 117 MB (439 inputs; the 12 without a new frame were all in the first 3 minutes, sent while the HMI was still booting at load 99; slowest responses 2 to 4.5 s, under load). A `glshot.req` now also logs the live object counts.
 
 **`glDrawElements` with client vertex arrays.** The shim tracked at most 512 index buffers; for any other it assumed a maximum index of 65535 and copied 64K vertices from the client pointer. There is no limit
 now, and if the indices are still unknown or out of range the draw is skipped and logged (first 8). That log line never appeared in these runs. Deleting a bound buffer now also unbinds it in the shim, as GL does.
@@ -81,5 +82,8 @@ Time from the server sending a touch to the guest receiving it, relative to the 
 | 1 | 11.7 / 18.7 ms | 3.5 / 10.1 ms |
 | 2 | 10.1 / 17.2 ms | 3.5 / 5.8 ms |
 
-The rest of a touch (30 to 130 ms) is the HMI's own work between the event and its first draw call. End-to-end times could not be compared fairly: the host load average was 10 to 120 from other work and the
+The table covers the glhost and guest changes only; the `run/frame` nap was not measured on its own. The rest of a touch (30 to 130 ms) is the HMI's own work between the event and its first draw call. End-to-end times could not be compared fairly: the host load average was 10 to 120 from other work and the
 same build gave rotor medians from 26 to 424 ms.
+
+**After merging:** `bin/glhost` is not in git. Rebuild it with `bash src/glhost/build.sh` (with no emulator running from that `bin/`), or the leak fix and the read-on-request input do nothing.
+That build was broken before this change (`TEXT` undefined in `gen_host.inc`).
