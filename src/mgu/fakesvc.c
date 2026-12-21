@@ -9,10 +9,20 @@ extern int unlink(const char*); extern int chmod(const char*,u32); extern int fp
 extern void *memcpy(void*,const void*,size_t); extern void *memset(void*,int,size_t); extern size_t strlen(const char*); extern int usleep(u32);
 extern int open(const char*,int,...); extern int mkfifo(const char*,u32); extern int strcmp(const char*,const char*); extern long strtol(const char*,char**,int);
 
+// Dialeto do vsomeip: o do iDrive 7 (padrão) e o 3.5 do iDrive 8 (-DVSOMEIP35: outro diretório de sockets, versão no cabeçalho, nome do host na abertura da conexão).
+#ifdef VSOMEIP35
+#define SOCKDIR "/var/run/someip/"
+#define HL 9
+#define NCONN 48
+#else
+#define SOCKDIR "/tmp/"
+#define HL 7
+#define NCONN 8
+#endif
 #define MAXS 64
 #define MAXF 1024
 #define MAXV 96
-struct svc { u16 id, inst; u8 major; u32 minor; char name[48]; u16 subs[8]; int nsubs; };
+struct svc { u16 id, inst; u8 major; u32 minor; char name[48]; u16 subs[NCONN]; int nsubs; };
 struct fld { int svc; int get, set, notif, grp; u8 val[MAXV]; int vlen; char name[40]; };
 static struct svc sv[MAXS]; static int nsv; static struct fld fl[MAXF]; static int nfl;
 static int rm = -1, lsn = -1; static u16 me; static u16 sess = 1;
@@ -25,10 +35,13 @@ static int unix_connect(const char *path) {
 static void wr(int fd, const void *p, size_t n) { const u8 *s = p; while (n) { ssize_t r = write(fd, s, n); if (r <= 0) return; s += r; n -= r; } }
 static void frame(int fd, u8 cmd, u16 client, const u8 *pl, u32 n) {
   u8 b[1024]; int k; static const u8 st[4] = {0x67,0x37,0x6d,0x07}, en[4] = {0x07,0x6d,0x37,0x67};
-  memcpy(b, st, 4); k = 4; b[k++] = cmd; b[k++] = client & 255; b[k++] = client >> 8; memcpy(b + k, &n, 4); k += 4; if (n) memcpy(b + k, pl, n); k += n; memcpy(b + k, en, 4); k += 4;
+  memcpy(b, st, 4); k = 4; b[k++] = cmd; if (HL == 9) { b[k++] = 0; b[k++] = 0; } b[k++] = client & 255; b[k++] = client >> 8; memcpy(b + k, &n, 4); k += 4; if (n) memcpy(b + k, pl, n); k += n; memcpy(b + k, en, 4); k += 4;
   wr(fd, b, k);
 }
 static void le16(u8 *p, u16 v) { p[0] = v; p[1] = v >> 8; }
+static void hello(int fd, u16 id) {                                           // abertura da conexão: meu id e, no 3.5, o nome do host com tamanho
+  u8 b[9] = {id & 255, id >> 8, 6, '(', 'n', 'o', 'n', 'e', ')'}; wr(fd, b, HL == 9 ? 9 : 2);
+}
 static void send_someip(int fd, u16 inst, const u8 *msg, u32 mlen) {          // SEND: [instância u16][0 0][meu id u16][mensagem SOME/IP]
   u8 pl[512]; le16(pl, inst); pl[2] = 0; pl[3] = 0; le16(pl + 4, me); memcpy(pl + 6, msg, mlen); frame(fd, 0x18, me, pl, 6 + mlen);
 }
@@ -36,13 +49,13 @@ static u32 build_msg(u8 *o, struct svc *s, u16 method, u16 client, u16 ss, u8 ty
   o[0] = s->id >> 8; o[1] = s->id & 255; o[2] = method >> 8; o[3] = method & 255; u32 len = 8 + n; o[4] = len >> 24; o[5] = len >> 16; o[6] = len >> 8; o[7] = len;
   o[8] = client >> 8; o[9] = client & 255; o[10] = ss >> 8; o[11] = ss & 255; o[12] = 1; o[13] = s->major; o[14] = type; o[15] = 0; if (n) memcpy(o + 16, pl, n); return 16 + n;
 }
-static int peer_conn(u16 id) { char p[64]; snprintf(p, sizeof p, "/tmp/vsomeip-%x", id); int s = unix_connect(p); if (s >= 0) { u8 b[2]; le16(b, me); wr(s, b, 2); } return s; }
+static int peer_conn(u16 id) { char p[64]; snprintf(p, sizeof p, SOCKDIR "vsomeip-%x", id); int s = unix_connect(p); if (s >= 0) hello(s, me); return s; }
 static void notify_one(struct svc *s, struct fld *f, u16 sub) {
   if (f->notif < 0) return; int c = peer_conn(sub); if (c < 0) return; u8 m[256]; u32 n = build_msg(m, s, f->notif, 0, sess++, 0x02, f->val, f->vlen); send_someip(c, s->inst, m, n); close(c);
 }
 static void notify_all(struct svc *s, struct fld *f) { for (int i = 0; i < s->nsubs; i++) notify_one(s, f, s->subs[i]); }
 static struct svc *find_svc(u16 id) { for (int i = 0; i < nsv; i++) if (sv[i].id == id) return &sv[i]; return 0; }
-static void add_sub(struct svc *s, u16 c) { for (int i = 0; i < s->nsubs; i++) if (s->subs[i] == c) return; if (s->nsubs < 8) s->subs[s->nsubs++] = c; }
+static void add_sub(struct svc *s, u16 c) { for (int i = 0; i < s->nsubs; i++) if (s->subs[i] == c) return; if (s->nsubs < NCONN) s->subs[s->nsubs++] = c; }
 
 static void handle_cmd(u8 cmd, u16 client, const u8 *pl, u32 n) {
   switch (cmd) {
@@ -70,23 +83,27 @@ static void handle_cmd(u8 cmd, u16 client, const u8 *pl, u32 n) {
 }
 
 struct conn { int fd, len, gotid; u8 b[8192]; };
-static struct conn cn[8]; static int registered;
+static struct conn cn[NCONN]; static int registered;
 static void do_register(void) {
   registered = 1; frame(rm, 0x06, me, 0, 0);
   for (int i = 0; i < nsv; i++) { u8 o[9]; le16(o, sv[i].id); le16(o + 2, sv[i].inst); o[4] = sv[i].major; memcpy(o + 5, &sv[i].minor, 4); frame(rm, 0x10, me, o, 9); }
   for (int i = 0; i < nfl; i++) if (fl[i].notif >= 0) {
+#ifdef VSOMEIP35
+    // [serviço][instância][evento][campo=2][oferecido][não confiável=2][cíclico][nº de grupos u16][grupo]
+    u8 y[14]; struct svc *v = &sv[fl[i].svc]; le16(y, v->id); le16(y + 2, v->inst); le16(y + 4, fl[i].notif); y[6] = 2; y[7] = 1; y[8] = 2; y[9] = 0; le16(y + 10, 1); le16(y + 12, fl[i].grp); frame(rm, 0x1b, me, y, 14); continue;
+#endif
     u8 x[11]; struct svc *s = &sv[fl[i].svc]; le16(x, s->id); le16(x + 2, s->inst); le16(x + 4, fl[i].notif); x[6] = 2; x[7] = 1; x[8] = 0xff; le16(x + 9, fl[i].grp); frame(rm, 0x1b, me, x, 11);
   }
   fprintf(stderr, "[fs] %d servicos oferecidos\n", nsv);
 }
 static void feed(struct conn *c) {
   ssize_t r = read(c->fd, c->b + c->len, sizeof c->b - c->len); if (r <= 0) { close(c->fd); c->fd = -1; return; } c->len += r;
-  int off = 0; if (!c->gotid) { if (c->len < 2) return; c->gotid = 1; off = 2; }
+  int off = 0; if (!c->gotid) { if (c->len < 2 || (HL == 9 && (c->len < 3 || c->len < 3 + c->b[2]))) return; c->gotid = 1; off = HL == 9 ? 3 + c->b[2] : 2; }
   for (;;) {
-    if (c->len - off < 11) break; if (!(c->b[off] == 0x67 && c->b[off+1] == 0x37 && c->b[off+2] == 0x6d && c->b[off+3] == 0x07)) { off++; continue; }
-    u32 sz; memcpy(&sz, c->b + off + 7, 4); if (c->len - off < (int)(4 + 7 + sz + 4)) break;
+    if (c->len - off < 4 + HL) break; if (!(c->b[off] == 0x67 && c->b[off+1] == 0x37 && c->b[off+2] == 0x6d && c->b[off+3] == 0x07)) { off++; continue; }
+    u32 sz; memcpy(&sz, c->b + off + HL, 4); if (sz > sizeof c->b - 4 - HL - 4) { off++; continue; } if (c->len - off < (int)(4 + HL + sz + 4)) break;
     u8 cmd = c->b[off + 4]; if (cmd == 0x05 && !registered) do_register();
-    handle_cmd(cmd, c->b[off + 5] | c->b[off + 6] << 8, c->b + off + 11, sz); off += 4 + 7 + sz + 4;
+    handle_cmd(cmd, c->b[off + HL - 2] | c->b[off + HL - 1] << 8, c->b + off + 4 + HL, sz); off += 4 + HL + sz + 4;
   }
   if (off) { memcpy(c->b, c->b + off, c->len - off); c->len -= off; }
 }
@@ -123,28 +140,30 @@ static void control_line(char *l) {                                           //
 int main(int argc, char **argv) {
   load_table(argc > 1 ? argv[1] : "/etc/idemu/fakesvc.tab");
   if (!nsv) return 5;
-  rm = unix_connect("/tmp/vsomeip-0"); if (rm < 0) { fprintf(stderr, "[fs] sem vsomeipd\n"); return 1; }
-  u8 ff[2] = {0xff, 0xff}; wr(rm, ff, 2); const char *name = "idemu-fakesvc"; frame(rm, 0x00, 0xffff, (const u8*)name, strlen(name));
-  { u8 t[64]; int got = 0; while (got < 15) { ssize_t r = read(rm, t + got, sizeof t - got); if (r <= 0) return 2; got += r; } me = t[11] | t[12] << 8; }
-  char path[64]; snprintf(path, sizeof path, "/tmp/vsomeip-%x", me); unlink(path);
-  lsn = socket(1, 1, 0); struct { u16 f; char p[108]; } a; memset(&a, 0, sizeof a); a.f = 1; memcpy(a.p, path, strlen(path)); if (bind(lsn, &a, sizeof a) || listen(lsn, 8)) return 3; chmod(path, 0666);
+  rm = unix_connect(SOCKDIR "vsomeip-0"); if (rm < 0) { fprintf(stderr, "[fs] sem vsomeipd\n"); return 1; }
+  hello(rm, 0xffff); const char *name = "idemu-fakesvc"; frame(rm, 0x00, 0xffff, (const u8*)name, strlen(name));
+  { u8 t[64]; int got = 0; while (got < 4 + HL + 2 + 4) { ssize_t r = read(rm, t + got, sizeof t - got); if (r <= 0) return 2; got += r; } me = t[4 + HL] | t[5 + HL] << 8; }
+  char path[64]; snprintf(path, sizeof path, SOCKDIR "vsomeip-%x", me); unlink(path);
+  lsn = socket(1, 1, 0); struct { u16 f; char p[108]; } a; memset(&a, 0, sizeof a); a.f = 1; memcpy(a.p, path, strlen(path)); if (bind(lsn, &a, sizeof a) || listen(lsn, NCONN)) return 3; chmod(path, 0666);
   fprintf(stderr, "[fs] cliente %04x, ouvindo %s\n", me, path);
-  frame(rm, 0x02, me, 0, 0);
-  for (int i = 0; i < 8; i++) cn[i].fd = -1;
+  { u8 port[2] = {0, 0}; frame(rm, 0x02, me, port, HL == 9 ? 2 : 0); }
+  for (int i = 0; i < NCONN; i++) cn[i].fd = -1;
   unlink("/run/fakesvc.ctl"); mkfifo("/run/fakesvc.ctl", 0666); chmod("/run/fakesvc.ctl", 0666); int ctl = open("/run/fakesvc.ctl", 0x802 /* O_RDWR|O_NONBLOCK */); char cb[256]; int cl = 0;
   for (;;) {
-    struct pf p[11]; int n = 0, map[11]; p[n].fd = lsn; map[n++] = -1; p[n].fd = rm; map[n++] = -2; p[n].fd = ctl; map[n++] = -3;
-    for (int i = 0; i < 8; i++) if (cn[i].fd >= 0) { p[n].fd = cn[i].fd; map[n++] = i; }
+    struct pf p[NCONN + 3]; int n = 0, map[NCONN + 3]; p[n].fd = lsn; map[n++] = -1; p[n].fd = rm; map[n++] = -2; p[n].fd = ctl; map[n++] = -3;
+    for (int i = 0; i < NCONN; i++) if (cn[i].fd >= 0) { p[n].fd = cn[i].fd; map[n++] = i; }
     for (int i = 0; i < n; i++) { p[i].ev = 1; p[i].rev = 0; }
     poll(p, n, 500);
-    if (p[0].rev & 1) { int f = accept(lsn, 0, 0), i; for (i = 0; i < 8 && cn[i].fd >= 0; i++) ; if (i == 8) close(f); else { cn[i].fd = f; cn[i].len = 0; cn[i].gotid = 0; } }
+    if (p[0].rev & 1) { int f = accept(lsn, 0, 0), i; for (i = 0; i < NCONN && cn[i].fd >= 0; i++) ; if (i == NCONN) close(f); else { cn[i].fd = f; cn[i].len = 0; cn[i].gotid = 0; } }
     if (p[1].rev & 0x19) { u8 t[2048]; ssize_t k = read(rm, t, sizeof t); if (k <= 0) { fprintf(stderr, "[fs] RM fechou\n"); return 4; }
-      for (ssize_t j = 0; j + 11 <= k; j++) if (t[j]==0x67&&t[j+1]==0x37&&t[j+2]==0x6d&&t[j+3]==0x07&&t[j+4]==0x07) frame(rm, 0x08, me, 0, 0);
-      for (ssize_t j = 0; j + 11 <= k; j++) if (t[j]==0x67&&t[j+1]==0x37&&t[j+2]==0x6d&&t[j+3]==0x07&&t[j+4]==0x05 && !registered) do_register(); }
+      for (ssize_t j = 0; j + 4 + HL <= k; j++) if (t[j]==0x67&&t[j+1]==0x37&&t[j+2]==0x6d&&t[j+3]==0x07&&t[j+4]==0x07) frame(rm, 0x08, me, 0, 0);
+      for (ssize_t j = 0; j + 4 + HL <= k; j++) if (t[j]==0x67&&t[j+1]==0x37&&t[j+2]==0x6d&&t[j+3]==0x07&&t[j+4]==0x05 && !registered) do_register(); }
     if (p[2].rev & 1) { ssize_t k = read(ctl, cb + cl, sizeof cb - 1 - cl); if (k > 0) cl += k; cb[cl] = 0;
       for (;;) { int e = -1; for (int j = 0; j < cl; j++) if (cb[j] == '\n') { e = j; break; } if (e < 0) { if (cl > 200) cl = 0; break; }
         cb[e] = 0; control_line(cb); memcpy(cb, cb + e + 1, cl - e - 1); cl -= e + 1; } }
     for (int k = 3; k < n; k++) if (p[k].rev & 0x19) feed(&cn[map[k]]);
   }
 }
+#ifdef __x86_64__                                                              // no iDrive 8 (aarch64) a entrada vem de src/mgu22/crt.c
 __asm__(".globl _start\n_start:\n xor %ebp,%ebp\n mov (%rsp),%rdi\n lea 8(%rsp),%rsi\n and $-16,%rsp\n call main\n mov %eax,%edi\n mov $60,%eax\n syscall\n");
+#endif

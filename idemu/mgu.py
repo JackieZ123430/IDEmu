@@ -160,6 +160,10 @@ def _prepare_ram(dtb_out, coding_tab=None):
     for f in GUEST_FILES:
         if f in USBFAKE: continue
         items.append(('idemu/' + f, 0o100755, coding_tab.encode() if f == 'coding.tab' and coding_tab else open(f'{OUT}/guest/{f}', 'rb').read()))   # coding.tab do ambiente (idemu/coding8.py)
+    # provedor de VehicleCondition (estado de energia do carro para o NodeStateManager): opcional, só com a tabela local mgu22/vehicle.tab
+    veh, tab = f'{OUT}/guest/idemuveh', f'{OUT}/vehicle.tab'
+    if os.path.isfile(veh) and os.path.isfile(tab):
+        for n, f in (('idemu/idemuveh', veh), ('idemu/vehicle.tab', tab)): items.append((n, 0o100755, open(f, 'rb').read()))
     items.append(('idemu/usbfake', 0o40755, b''))   # libusb e libudev falsas, só para o devicemanager
     for f in USBFAKE: items.append(('idemu/usbfake/' + f, 0o100755, open(f'{OUT}/guest/{f}', 'rb').read()))
     name = None

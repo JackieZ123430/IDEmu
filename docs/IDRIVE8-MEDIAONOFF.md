@@ -260,19 +260,13 @@ Result so far (verified from the DLT logs, not yet on screen):
   callback, but the lifecycle state machine still logs its own PWF state as invalid,
   enters SHUTDOWN_MODE immediately, and a 3 s timer later reports a new PwfState of
   invalid. So the PWF that the state machine acts on does not come from IOLifecycle.
-  The NSM links the `vehicle` proxy library (Vehicle, Vehicle2, VehicleCondition)
-  and VehicleConditionProxy stays NOT AVAILABLE; that is the most likely source.
-  Also unavailable: NSCPowerCtrl, network management Eth/CAN, CC, TASU, TimeManager.
-* **Nobody on the node provides the vehicle service.** No binary in the image links
-  the vehicle *stub* library (only `sevcondchk` and the NSM link the proxy side), and
-  `SignalGateway` does not link it either. In the car that service is offered by
-  another ECU over SOME/IP, so the next step is a provider of the vehicle service
-  (VehicleCondition with a valid PWF), written as a CommonAPI/SOME-IP stub, not more
-  work on the IOC.
+  Corrected in the eighth round: the source is the VehicleCondition service, which
+  belongs to the `infrastructure` interface library (not `vehicle`, as this section
+  first said).
 
 So the emulated IOC is necessary (IOLifecycle, wake-up reason and the IOC services
 come from it) and works at link and service level, but it does not by itself keep the
-node alive; the VehicleCondition provider is the open wall. Nothing was verified on screen, so `catalog.py` and the
+node alive; that took the VehicleCondition provider of the eighth round. Nothing was verified on screen, so `catalog.py` and the
 navigation daemons in `guest_boot.sh` are unchanged.
 
 Notes on the side effects: the guest device tree now always declares the second
@@ -281,3 +275,44 @@ the device exists on every host (only Homebrew QEMU 11 was tried; the Windows bu
 was not run). The IOC block in `guest_boot.sh` sits inside the USB branch only because
 the NSM is started there; it also requires the `idemu.ioc` kernel argument, which
 `mgu.py` adds only when a profile exists.
+
+## Eighth round: VehicleCondition provider, the node stays on
+
+The power state the NSM acts on is VehicleCondition, offered in the car by another
+ECU over SOME/IP. `idemuveh` now offers it inside the guest. It is the table-driven
+provider the iDrive 7 already uses (`src/mgu/fakesvc.c`) built with `-DVSOMEIP35`.
+The local socket protocol of vsomeip 3.5 differs from the older one in the socket
+directory, a version field in the command header, a host name sent when a connection
+opens, and the event registration record.
+
+The table is `mgu22/vehicle.tab`: local, ignored by git, same format as
+`tools/mgu/gen_fakesvc.py` writes; `tools/mgu/vehicle.example.tab` shows the shape
+with zeros. Bit fields are packed from the low bits up here. Without the table, or
+without `IDEMU_MGU_USB=1`, nothing changes in the boot.
+
+Measured on a clean boot (`IDEMU_MGU_USB=1`, IOC profile and vehicle table present):
+
+* the NSM reads FAHREN, goes straight to FULL_ON and never enters SHUTDOWN_MODE;
+  the HMI is still drawn and answers touch past the three-minute mark where it used
+  to go black;
+* `mediaonoff` reaches FULLY_OPERABLE with all of its 36 clients;
+* **USB on screen:** the stick appears by its label in the Media source menu and its
+  source page opens. `mediaindexer` indexes the files and `mediaapp` finds them.
+
+Still missing:
+
+* **Track list and playback.** The source page says "No entries". The HMI asks for the
+  audio connection and logs that the source is not registered yet, so it waits. Most
+  likely cause: no audio manager service runs in the guest.
+* **Navigation.** The screen still shows "Starting navigation system". With the
+  navigation daemons started by hand, NavController waits for the secure feature
+  activation (SFA) state. With the region coded and the firmware's own `sfs` running,
+  the answer is that navigation is not enabled: there is no activation token. That is
+  the manufacturer's licence check and it is deliberately not faked. No map
+  database was found in the image either. The navigation daemons are therefore not in `guest_boot.sh`.
+* **Coding of the daemons.** Only the HMI uses IDEmu's `libcod`; the other daemons get
+  the firmware's, which has no data (NavController reads "no navigation"). Giving
+  IDEmu's to all of them makes `mediaonoff` expect 38 clients, two of which never
+  come, and the USB source disappears, so it was not kept.
+
+Not tested: the Windows build, and running with the vehicle table but no IOC profile.

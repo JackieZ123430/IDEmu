@@ -1088,7 +1088,7 @@ window.IDE = window.IDE || {};
     ['Baixo', 'Low'],
     ['O HMI cai de vez em quando', 'The HMI crashes now and then'],
     ['O HMI cai nos menus de navegação; mapa não verificado', 'The HMI crashes in the navigation menus; map not verified'],
-    ['O pen drive ainda não aparece no HMI', 'The USB stick does not show up in the HMI yet'],
+    ['Experimental e desligado por padrão (IDEMU_MGU_USB=1 e tabela local do carro): o pen drive aparece no menu Mídia, mas a lista de músicas fica vazia e nada toca', 'Experimental and off by default (IDEMU_MGU_USB=1 and a local vehicle table): the USB stick shows up in the Media menu, but the track list stays empty and nothing plays'],
     ['O toque ainda não chega ao HMI', 'Touch does not reach the HMI yet'],
     ['Painel virtual pelo CAN e pelo GPS; o HMI não manda conteúdo a ele', 'Virtual panel driven by CAN and GPS; the HMI does not send content to it'],
     ['Rotor e botões', 'Rotor and buttons'],

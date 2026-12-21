@@ -44,6 +44,8 @@ if [ $USB = 1 ]; then
     rdaemon inc-srv /usr/bin/inc-srv --baudrate=115200 --serial=/dev/ttyAMA1; sleep 2
     rdaemon ioc-abstraction /usr/bin/ioc-abstraction
   fi
+  # estado de energia do carro (VehicleCondition): no carro vem de outra ECU; sem ele o NSM desliga o nó. A tabela é local (mgu22/vehicle.tab)
+  [ -f /idemu/vehicle.tab ] && { rdaemon idemuveh /idemu/idemuveh /idemu/vehicle.tab; sleep 1; }
   rdaemon nsm /usr/bin/NodeStateManagerFRONT
   rdaemon usbDaemon /usr/bin/usbDaemon
 fi
