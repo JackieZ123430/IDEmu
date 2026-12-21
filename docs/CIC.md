@@ -245,12 +245,13 @@ Qualquer arquivo pode entrar no guest em `/mnt/EFS_RO/`, o `imagefs` que o `memi
   (`CIC_SWDRAW`) atende esse desenho.
 
 ## CAN simulado no HMI (2026-12-21)
-`idemu/carcic.py` transforma o CAN simulado em `Status` MOST. **Visto na tela, mudando só sinais do CAN:** o relógio (20:06), e em **Fahrzeuginfo → Bordcomputer** a autonomia (40 l a 7,5 l/100 km = 533 km;
+`idemu/carcic.py` transforma o CAN simulado em `Status` MOST. O relógio também aparece, com a **hora do Mac** (não vem de um sinal do CAN). **Visto na tela, mudando só sinais do CAN:** em **Fahrzeuginfo → Bordcomputer** a autonomia (40 l a 7,5 l/100 km = 533 km;
 20 l = 266 km; 30 l a 10 l/100 km = 300 km), o consumo e a velocidade média (80 → 129,8 km/h). **Fahrzeuginfo** e **Einstellungen** deixaram de ser cinza. As quatro peças:
 * **Vehicle é `05.0` e Kombi é `E0.0`:** a instância é a **0** (`m_FactoryInstID_CHAMP2`). O `mostscan.py` só tentava 1, 2 e 3, por isso esses FBlocks não apareciam. FktIDs e formatos são os do iDrive 6 (`most.MostCar`).
 * **Estado de energia:** `D1.2` `0x430` = `03`. É o que habilita Fahrzeuginfo e Einstellungen (testado com uma variável por vez). Desligar o terminal no CAN depois disso não mudou a tela em 30 s.
 * **Unidades (`10.1`, `0x202`/`0x222`):** sem elas o relógio e o computador de bordo ficam em "--". O HMI é o servidor do `10.1`, mas nunca preenche as unidades (`Get` responde erro 08). O cliente do próprio HMI só assina
   o `10.1` se ele for anunciado; então o IDEmu o anuncia e responde. Formato: u8 x, u8 y (0, 0 = todos os campos) e 7 × u8: data, hora (1 = 12 h, 2 = 24 h), temperatura, distância, consumo, pressão, combustível (1 = métrico).
+* Conferido com o ambiente em alemão e em inglês (`en_GB`): anunciar o `10.1` não atrapalha a troca de idioma. Os outros idiomas não foram refeitos.
 * **Relógio:** Kombi `0x515` = u16 0, u8 0, hora, minuto, segundo, dia, dia da semana, mês, u16 ano.
 
 **O que não funciona:** Fahrzeugstatus abre vazio; em Sprache/Einheiten as unidades aparecem e os submenus abrem, mas escolher outra (°F) não muda nada e o HMI não manda nenhum `Set`; "Sprache" mostra "-"; portas, pneus e avisos não
