@@ -244,14 +244,26 @@ Qualquer arquivo pode entrar no guest em `/mnt/EFS_RO/`, o `imagefs` que o `memi
   ao display como **A, B, G, R** (alpha primeiro) e os framebuffers do HMI são superfícies de 1280×480 com buffer duplo. O caminho do `devg-carmine` por software que o IDEmu já usa
   (`CIC_SWDRAW`) atende esse desenho.
 
+## CAN simulado no HMI (2026-12-21)
+`idemu/carcic.py` transforma o CAN simulado em `Status` MOST. **Visto na tela, mudando só sinais do CAN:** o relógio (20:06), e em **Fahrzeuginfo → Bordcomputer** a autonomia (40 l a 7,5 l/100 km = 533 km;
+20 l = 266 km; 30 l a 10 l/100 km = 300 km), o consumo e a velocidade média (80 → 129,8 km/h). **Fahrzeuginfo** e **Einstellungen** deixaram de ser cinza. As quatro peças:
+* **Vehicle é `05.0` e Kombi é `E0.0`:** a instância é a **0** (`m_FactoryInstID_CHAMP2`). O `mostscan.py` só tentava 1, 2 e 3, por isso esses FBlocks não apareciam. FktIDs e formatos são os do iDrive 6 (`most.MostCar`).
+* **Estado de energia:** `D1.2` `0x430` = `03`. É o que habilita Fahrzeuginfo e Einstellungen (testado com uma variável por vez). Desligar o terminal no CAN depois disso não mudou a tela em 30 s.
+* **Unidades (`10.1`, `0x202`/`0x222`):** sem elas o relógio e o computador de bordo ficam em "--". O HMI é o servidor do `10.1`, mas nunca preenche as unidades (`Get` responde erro 08). O cliente do próprio HMI só assina
+  o `10.1` se ele for anunciado; então o IDEmu o anuncia e responde. Formato: u8 x, u8 y (0, 0 = todos os campos) e 7 × u8: data, hora (1 = 12 h, 2 = 24 h), temperatura, distância, consumo, pressão, combustível (1 = métrico).
+* **Relógio:** Kombi `0x515` = u16 0, u8 0, hora, minuto, segundo, dia, dia da semana, mês, u16 ano.
+
+**O que não funciona:** Fahrzeugstatus abre vazio; em Sprache/Einheiten as unidades aparecem e os submenus abrem, mas escolher outra (°F) não muda nada e o HMI não manda nenhum `Set`; "Sprache" mostra "-"; portas, pneus e avisos não
+foram ligados; as unidades são sempre métricas. A tela atrasa de 10 a 45 s em relação ao CAN e às entradas: espere antes de concluir. `IDEMU_CIC_MOSTLOG=1` registra todos os telegramas do HMI em `most.log`, na ordem.
+
 ## Dados do veículo (2026-11-10, proposta da issue #5)
-O que existe e o que foi medido (**o mapa dos sinais de veículo para o HMI ainda não está feito**):
+Medições anteriores à seção acima (que as substitui onde houver conflito):
 * **Tensão da bateria (IOC, canal 2, byte 5 do payload, décimos de volt): funciona.** O QEMU a publica a cada 250 ms (padrão 11,6 V = `0x74`; `CIC_VOLT=<décimos>` muda o padrão).
   `POST /api/vehicle/set {"battery_voltage": 13.8}` (6,0 a 16,0 V) manda `v 138` ao `CIC_INPUT` e o valor vale até a próxima mudança (e é reenviado ao reiniciar o HMI). Verificado que o
   comando chega ao QEMU (`CIC_INPUT_DEBUG=1`); **efeito visível na tela: nenhum achado** (o HMI não mostra a tensão e o Root não a registra no slog).
   `GET /api/vehicle/state` devolve os sinais e os limites. O canal 5 da IOC (`ndr`: pulsos de velocidade, giro, marcha, esterçamento) **não** foi tocado: um segundo leitor no carro racha os quadros.
 * **O que o HMI pede por MOST (medido):** o HMI só assina um FBlock depois que ele aparece no registro MOST (*registry changed*, o mesmo telegrama que anuncia o controlador `E5.01`).
-  `tools/cic/mostscan.py` anuncia cada FBlock (instâncias 1, 2 e 3) e lê as assinaturas (`Notification.Set`, FktID `0x001`) que o HMI manda de volta; o envio do HMI agora é copiado ao IDEmu
+  `tools/cic/mostscan.py` anuncia cada FBlock (instâncias 0 a 3; a tabela abaixo é da varredura com 1, 2 e 3) e lê as assinaturas (`Notification.Set`, FktID `0x001`) que o HMI manda de volta; o envio do HMI agora é copiado ao IDEmu
   para **todos** os FBlocks (antes só o `0xE5`) e fica em `environments/<id>/logs/most.log` e em `GET /api/most/seen`. `POST /api/most/send {"hex": "..."}` injeta um telegrama cru
   (o tamanho `0000` é preenchido). Resultado na 008_090_002 (FBlock.instância → FktIDs assinados):
 
@@ -273,10 +285,9 @@ O que existe e o que foi medido (**o mapa dos sinais de veículo para o HMI aind
 * **O HMI reage a `Status` (medido em 2026-11-10):** depois do registro, um `Status` (OpType `0x0C`) de 1 byte (`01`) em todos os FktIDs de um FBlock muda a tela: `32.1` abre CD/Multimedia com
   "Hinweis: Wird geprüft…" (CD), `40.1` acende "TP" no cabeçalho (rádio), `ed.1` acende o envelope (mensagem) e `24.1` tira a moldura de seleção do Hauptmenü. Os demais (`10`, `15`, `31`, `42`, `43`, `44`,
   `be`, `ce`, `db`, `dc`, `df`, `e7`, `eb`) não mudaram a tela com 1 byte. Fahrzeuginfo e Einstellungen continuam cinza. Ou seja: `32`/`40` são o CD e o rádio, e o caminho para dados de rádio/CD na tela existe, falta o formato dos `Status`.
-* **Ainda não funciona:** anunciar todos esses FBlocks não habilita **Fahrzeuginfo** nem **Einstellungen**, que ficam cinza no Hauptmenü (medido: registro dos 27 FBlocks e 25 s de espera,
+* **Superado em 2026-12-21 (ver a seção anterior):** anunciar todos esses FBlocks não habilita **Fahrzeuginfo** nem **Einstellungen**, que ficam cinza no Hauptmenü (medido: registro dos 27 FBlocks e 25 s de espera,
   rotor até Fahrzeuginfo e aperto). Falta responder com `Status` no formato certo de cada FktID, e esse formato só sai do código dos proxies `CPxyVehicle…` do `HmiMain` (desmontagem com
-  `tools/cic/elfx.py`). Candidatos pelo número de funções e pelo nome do FBlock na lista acima: `e7`/`eb` (três instâncias com as mesmas funções), `d8`, `be`, `dc`, `ed`. Nenhum mapeamento
-  de velocidade, temperatura, bornes ou check-control foi verificado, então a aba CAN ainda **não** dirige o CIC.
+  `tools/cic/elfx.py`). Candidatos pelo número de funções e pelo nome do FBlock na lista acima: `e7`/`eb` (três instâncias com as mesmas funções), `d8`, `be`, `dc`, `ed`.
 * O stub do HmiMain mudou (copia o envio de todos os FBlocks): `patch_flash_file` troca o stub em imagens já montadas (`tests/test_cic_userfiles.py`).
 
 ## O que falta (nesta ordem)

@@ -27,11 +27,9 @@ class _Bridge(object):
 
 
 class CicCar(most.MostCar):
-    PERIOD = 0.5
-
     def __init__(self, zbe):
         most.MostCar.__init__(self, _Bridge(zbe)); self.zbe = zbe; self._lock = threading.Lock()
-        self.units = bytearray(b'\1' * 7)      # data, hora, temperatura, distância, consumo, pressão, combustível (1 = métrico, 24 h)
+        self.units = b'\1\2' + b'\1' * 5      # data, hora (1 = 12 h, 2 = 24 h: visto na tela), temperatura, distância, consumo, pressão, combustível (1 = métrico)
 
     def status_for(self, fblock, inst, fkt):
         if (fblock, inst) == self.VEHICLE:
@@ -43,7 +41,7 @@ class CicCar(most.MostCar):
             return struct.pack('>HBBBBBBBH', 0, 0, t.tm_hour, t.tm_min, 0, t.tm_mday, t.tm_wday + 1, t.tm_mon, t.tm_year)
         if (fblock, inst) == MMI:
             if fkt == 0x200 and self.zbe.language: return bytes([self.zbe.language])      # CCurrentLanguage: u8 (cic.LANGUAGES)
-            if fkt in (0x202, 0x222): return b'\0\0' + bytes(self.units)                  # C(New)CurrentUnits: posição (0, 0 = todos os campos) | 7 x u8
+            if fkt in (0x202, 0x222): return b'\0\0' + self.units                         # C(New)CurrentUnits: posição (0, 0 = todos os campos) | 7 x u8
             return None
         if fblock in (0x05, 0xE0) or (fblock, inst, fkt) == POWER + (0x430,): return most.MostCar.status_for(self, fblock, inst, fkt)
         return None
@@ -61,16 +59,3 @@ class CicCar(most.MostCar):
             for f in fkts:
                 v = self.status_for(fblock, inst, f)
                 if v is not None: self._sent[(fblock, inst, f)] = v; self.zbe.status(fblock, inst, f, v)
-
-    def on_set(self, fblock, inst, fkt, data):
-        """Set do HMI no 10.1 (menu Sprache/Einheiten): guarda e devolve como Status. Unidades: posição x, y | valor(es); x = 0 = todos os campos."""
-        if (fblock, inst) != MMI: return
-        with self._lock:
-            if fkt == 0x200 and len(data) == 1:
-                self.zbe.language = data[0]; self.zbe.set_language(data[0])
-            elif fkt in (0x202, 0x222) and len(data) >= 3 and data[1] == 0 and data[0] <= 7:
-                if data[0]: self.units[data[0] - 1] = data[2]
-                elif len(data) == 9: self.units[:] = data[2:]
-                else: return
-            else: return
-        self.publish_all()

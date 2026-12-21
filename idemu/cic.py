@@ -265,7 +265,7 @@ class CicRuntime(runtime.Runtime):
                         self.zbe.register()                 # anuncia o controlador ao HMI (FBlock 0xE5)
                         if 'battery_voltage' in self.vehicle: self.set_vehicle('battery_voltage', self.vehicle['battery_voltage'])
                         self._start_ssh()
-                        self.zbe.car = carcic.CicCar(self.zbe); self.zbe.car.attach_can(self.can); self.zbe.car.announce()      # CAN simulado -> HMI
+                        self.zbe.car = carcic.CicCar(self.zbe); self.zbe.car.attach_can(getattr(self, 'can', None)); self.zbe.car.announce()      # CAN simulado -> HMI
                     elif time.time() > end:
                         raise RuntimeError('o HMI não ficou pronto em 7 minutos; veja os logs')
                     elif not seen:
@@ -493,7 +493,6 @@ class VirtualZBE:
             fkts = [d[3 + i] << 8 | d[4 + i] for i in range(0, len(d) - 4, 2)]
             self.subs.setdefault((k[0], k[1]), set()).update(fkts)
             if self.car and (k[0], k[1]) in carcic.DEVICES: self.car.on_subscribe(k[0], k[1], fkts, d)
-        elif self.car and k[3] in (0, 2): self.car.on_set(k[0], k[1], k[2], h[12:])
         if n == 1:
             self.log('MOST HMI->%02x.%d fkt %03x %s %s' % (k[0], k[1], k[2], self.OPS.get(k[3], k[3]), h[12:].hex()))
 
