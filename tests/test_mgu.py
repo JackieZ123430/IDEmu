@@ -2,6 +2,8 @@
 import os, struct, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from idemu import mgu
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from isolated_run import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class CpioTest(unittest.TestCase):
