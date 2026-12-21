@@ -28,6 +28,34 @@
 /idemu/web/bezel*.jpg
 /docs/*.png
 
+# Backups, scratch files and Android/Gradle build output
+*.bak
+*.bak-*
+*.orig
+*.rej
+*.swp
+/d1.png
+/m.txt
+.gradle/
+/android/*/build/
+/android/*/app/build/
+local.properties
+*.apk
+*.o
+*.o.tmp
+*.antes-*
+# Plugin and tool builds: linker stubs and out/ folders, which can hold libraries copied from the firmware (tools/plugins/rennkraft/hometile/out has libc.so.3)
+/tools/**/stubs/
+/tools/**/out/
+/tools/**/out-*/
+/tools/**/*_out/
+/tools/voz-id6/reconhecedor/build/
+# Files taken from the BMW HMI
+/tools/**/*.pba
+/tools/launcher-id7/assets/
+/tools/**/*.ttf
+/tools/**/*.otf
+
 # ---- Tooling ----------------------------------------------------------------------------------------------------------
 node_modules/
 __pycache__/
@@ -39,16 +67,3 @@ __pycache__/
 # Pacotes gerados (windows\Package.ps1, linux\package-linux.sh) e o Python embutido do pacote Windows
 /dist/
 /python/
-
-# Backups, scratch files and Android/Gradle build output
-*.bak
-*.bak-*
-*.orig
-*.rej
-*.swp
-/d1.png
-.gradle/
-/android/*/build/
-/android/*/app/build/
-local.properties
-*.apk
