@@ -61,6 +61,7 @@ class CompareTest(unittest.TestCase):
     def test_blank_is_black_or_background_only(self):
         self.assertTrue(S.is_blank(img(lambda x, y: (0, 0, 0))))
         self.assertTrue(S.is_blank(img(lambda x, y: (x // 4, x // 4, 60))))       # gradient: the HMI background without a menu
+        self.assertTrue(S.is_blank(img(lambda x, y: (240 * (x // 2 % 2),) * 3 if x > 270 and y < 14 else (0, 0, 0))))       # only the clock
         self.assertFalse(S.is_blank(UI))
 
 
@@ -160,7 +161,8 @@ class EndToEndTest(unittest.TestCase):
         with mock.patch.object(S.Api, 'stable_screen', lambda api, *a, **k: (api.screen(), True)):
             self.srv.frames = [UI, UI, OTHER, UI]                              # boot check, home, first try, retry
             rc, out = self.run_tool()
-        self.assertEqual(rc, 0, out); self.assertIn('FLAKY', out)
+        self.assertEqual(rc, 0, out); self.assertIn('FLAKY', out); self.assertTrue(os.path.exists(os.path.join(self.refs, 'one.FLAKY.png')))
+        self.run_tool(); self.assertFalse(os.path.exists(os.path.join(self.refs, 'one.FLAKY.png')))
 
     def test_missing_or_foreign_reference_is_no_verdict(self):
         rc, out = self.run_tool(); self.assertEqual(rc, 2, out); self.assertFalse(os.path.exists(os.path.join(self.refs, 'one.png')))

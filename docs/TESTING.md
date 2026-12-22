@@ -30,7 +30,7 @@ python3 tools/regression/screenshot_test.py --env f30-bmw --port 8791 --spawn   
 
 | Exit | Lines | Meaning |
 |---|---|---|
-| 0 | `PASS`, `FLAKY` | Every scene matches. `FLAKY` needed a retry: fine once, worth a look if it repeats. |
+| 0 | `PASS`, `FLAKY` | Every scene matches. `FLAKY` needed a retry: fine once, worth a look if it repeats. What the failed try showed is `<scene>.FLAKY.png`. |
 | 1 | `FAIL` | The screen settled on something else, on every attempt. The line gives the area; the capture is `<scene>.FAILED.png` next to the reference. |
 | 2 | `ERROR`, `UNSTABLE` | No verdict: boot failure, HMI restart, empty screen, a screen that never settles, no reference, or a reference for another configuration. |
 
@@ -48,8 +48,11 @@ Each has three scenes: `home`, `checkcontrol` (the Check Control list) and `medi
 | `id7` | MGU, head unit | clock and status icons; clock widget and day on `home` | boot from a snapshot |
 | `id8` | MGU22 | clock and status icons; the animated wallpaper, so `home` compares only the two widgets and `media` only its pop-up | cold boot |
 
-"Checked" means, on one environment of each: references stored, three runs that matched them, and one run with two paths changed on purpose that failed on
-exactly those two scenes. Other codings, languages and displays are untested; the environments used pt_BR or en_GB.
+"Checked" means, on one environment of each: references stored, three more runs in the same session that matched them, and one run with two paths changed on
+purpose that failed on exactly those two scenes. Each was then booted again with `--spawn` and compared with the same references, and matched them. On a
+busy host some scenes needed their retry (`FLAKY`), mostly the first visit after a boot, and on
+iDrive 6 only one of the last three boots gave a verdict (all scenes matched): in the other two the HMI kept restarting, or never drew a UI, and the run ended with exit 2.
+Other codings, languages and displays are untested; the environments used pt_BR (id5, id6) and en_GB (id7, id8).
 
 Scene paths depend on the menus, so on the coding: an extra entry above the target moves it. Check the pictures after `--update`.
 
@@ -73,11 +76,12 @@ Scene paths depend on the menus, so on the coding: an extra entry above the targ
 * After each input it waits for new frames and then for the drawing to stop. The wait grows with the slowest reaction seen in the run, so it follows
   a loaded host. `--pace 2` doubles every wait.
 * Before counting entries it checks that the `home` steps really led to the stored home screen, and repeats them if not.
-* A capture counts only when three grabs in a row agree. An empty screen (black, or background without a menu) is never compared.
-* A scene that differs is retried from `home` (`--retries`, 2 by default). Reads are retried on timeouts; inputs never are.
+* A capture counts only when three grabs in a row agree. An empty screen (black, or only the background and the clock) is never compared.
+* After a boot it waits for a UI and then 30 s more (`--settle`): menu entries are "not available" until their services are up.
+* A scene that differs is retried from `home` after a pause (`--retries`, 2 by default). Reads are retried on timeouts; inputs never are.
 * A reference is stored only when two separate visits to the scene agree.
-* An HMI restart is detected and the scene repeated; if it keeps restarting the result is exit 2, not `FAIL`. On iDrive 5/6 a heavily loaded host does
-  this (exit 138, the watchdog): close other emulators rather than raising `--pace`.
+* An HMI restart is detected and the scene repeated, without using up a retry; at the third in a row the result is exit 2, not `FAIL`. On iDrive 6
+  this happened in some boots (`IDEMU_HMI_EXIT 138` in `console.log`), on a busy host and on a moderately loaded one: close other emulators and run again.
 * It refuses an environment that another IDEmu is running, from any checkout: they share `/tmp/idemu-<uid>/<env>`. One test per server at a time.
 
 Images are compared as a 48x27 grid of mean brightness: a cell differs when it moves by more than 12/255 (`--cell-tol`) and a scene fails when more than

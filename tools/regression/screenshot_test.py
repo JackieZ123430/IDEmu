@@ -20,6 +20,7 @@ import functools
 import http.client
 import json
 import os
+import signal
 import struct
 import subprocess
 import sys
@@ -64,7 +65,8 @@ PROFILES = {
         {'name': 'home', 'steps': [], 'mask': [[0.0, 0.0, 1.0, 0.04], [0.28, 0.0, 1.0, 0.89], [0.0, 0.0, 0.025, 0.89], [0.0, 0.81, 1.0, 0.93]]},
         # bottom bar: apps -> Vehicle -> Vehicle status (last tile) -> Check Control (last but one; tyres and oil above it depend on the coding)
         {'name': 'checkcontrol', 'steps': [{'tap': [0.55, 0.93]}, {'tap': [0.05, 0.70]}, {'rotor': 40}, PUSH, {'rotor': 15}, {'rotor': -1}, PUSH]},
-        {'name': 'media', 'steps': [MEDIA, TOP], 'mask': [[0.0, 0.0, 1.0, 0.25], [0.71, 0.0, 1.0, 0.89], [0.0, 0.71, 1.0, 0.89]]}]},
+        # twice: after a boot the focus is in the lower row, and the first turn stops at the end of the upper one
+        {'name': 'media', 'steps': [MEDIA, TOP, TOP], 'mask': [[0.0, 0.0, 1.0, 0.25], [0.71, 0.0, 1.0, 0.89], [0.0, 0.71, 1.0, 0.89]]}]},
 }
 
 
@@ -167,8 +169,10 @@ def masked(i, mask):
 
 
 def is_blank(png):
-    """True if the HMI has not drawn a UI yet: all black, or just a background gradient. Text and icons give cells with a wide luma range."""
-    return sum(1 for r in cells(png)[3] if r > 60) < 8
+    """True if the HMI has not drawn a UI yet: all black, or just a background gradient. Text and icons give cells with a wide luma range.
+    The top right corner does not count: the clock is there before the rest."""
+    gx = CELLS[0]
+    return sum(1 for i, r in enumerate(cells(png)[3]) if r > 60 and not (i % gx >= 38 and i // gx < 4)) < 8
 
 
 def compare(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.01, mask=()):
@@ -193,7 +197,7 @@ def diff(ref_png, new_png, cell_tol=12.0, max_bad_frac=0.01, mask=()):
 # ---- API client ---------------------------------------------------------------------------------------------------------
 class Api:
     def __init__(self, base, pace=1.0):
-        self.base = base.rstrip('/'); self.pace = pace; self.size = None; self.env = None; self.health0 = None; self.anchor = None; self.slowest = 0.0
+        self.base = base.rstrip('/'); self.pace = pace; self.size = None; self.env = None; self.health0 = None; self.anchor = None; self.slowest = 0.0; self.settle = 30.0
 
     def call(self, path, body=None, raw=False, timeout=30):
         """One request. Reads are retried (a loaded host times out now and then); inputs never are: a repeated key press is a different test."""
@@ -236,7 +240,7 @@ class Api:
 
     def recover(self):
         """After an HMI restart: wait for its UI, then take the new state as the baseline."""
-        self.health0 = None; self.screen(timeout=150); time.sleep(5 * self.pace); self.health0 = self.health()
+        self.health0 = None; self.screen(timeout=180); time.sleep(self.settle * self.pace); self.health0 = self.health()
 
     # ---- input ----
     def step(self, s):
@@ -405,23 +409,31 @@ def in_git(path):
     except OSError: return None
 
 
+def visit(api, profile, sc, a):
+    """One capture. An HMI restart says nothing about the screen, so it does not use up one of the scene's attempts; the third in a row ends the run."""
+    for n in range(3):
+        try: return api.capture(profile, sc, a.cell_tol)
+        except HmiRestarted:
+            if n == 2: raise
+            print('  %s: the HMI restarted, trying again' % sc['name']); api.recover()
+
+
 def run_scene(api, profile, sc, ref, a):
     """One scene with retries -> 'PASS' | 'FLAKY' | 'FAIL' | 'UNSTABLE'."""
-    mask = sc_mask(profile, sc); res = 'UNSTABLE'; note = ''; fail = ref[:-4] + '.FAILED.png'
+    mask = sc_mask(profile, sc); res = 'UNSTABLE'; note = ''; fail = ref[:-4] + '.FAILED.png'; flaky = ref[:-4] + '.FLAKY.png'
+    for f in (fail, flaky):                                    # evidence of an earlier run
+        if os.path.exists(f): os.unlink(f)
     with open(ref, 'rb') as f: want = f.read()
     for n in range(a.retries + 1):
-        try: png, settled = api.capture(profile, sc, a.cell_tol)
-        except HmiRestarted:
-            if n == a.retries: raise
-            print('  %s: the HMI restarted, trying again' % sc['name']); api.recover(); continue
+        png, settled = visit(api, profile, sc, a)
         ok, bad, mx, box = diff(want, png, a.cell_tol, a.max_bad, mask)
         note = 'different cells %.1f%% (max luma delta %.0f)' % (bad * 100, mx)
         if ok:                                                 # a match is a match, even if something small still moves
-            if os.path.exists(fail): os.unlink(fail)
+            if os.path.exists(fail): os.replace(fail, flaky)   # what the first try showed
             res = 'FLAKY' if n else 'PASS'; break
         res = 'FAIL' if settled else 'UNSTABLE'; write(fail, png)
         if box: note += ' in x %.2f-%.2f y %.2f-%.2f' % (box[0], box[2], box[1], box[3])
-        if n < a.retries: print('  %s: %s %s, trying again' % (sc['name'], res, note))
+        if n < a.retries: print('  %s: %s %s, trying again' % (sc['name'], res, note)); time.sleep(10 * (n + 1) * a.pace)
     print('%-8s %-14s %s' % (res, sc['name'], note)); return res
 
 
@@ -429,14 +441,14 @@ def store_scene(api, profile, sc, ref, a):
     """Store a reference only if two independent visits to the scene give the same settled screen."""
     mask = sc_mask(profile, sc); prev = None; why = ''
     for n in range(a.retries + 2):
-        try: png, settled = api.capture(profile, sc, a.cell_tol)
-        except HmiRestarted as e: prev = None; why = str(e); api.recover(); continue
+        png, settled = visit(api, profile, sc, a)
         if not settled: prev = None; why = 'the screen never settles (mask the moving part)'; continue
         if prev is not None:
             ok, bad, _, _ = diff(prev, png, a.cell_tol, a.max_bad, mask)
             if ok:
-                write(ref, png); fail = ref[:-4] + '.FAILED.png'
-                if os.path.exists(fail): os.unlink(fail)
+                write(ref, png)
+                for f in (ref[:-4] + '.FAILED.png', ref[:-4] + '.FLAKY.png'):
+                    if os.path.exists(f): os.unlink(f)
                 print('STORED   %-14s %s' % (sc['name'], ref)); return 'STORED'
             why = 'two visits differ in %.1f%% of the cells' % (bad * 100)
         prev = png
@@ -466,9 +478,9 @@ def test(api, a):
             if old != fp: raise NoVerdict('the references are for another configuration (%s, now %s): run --update' % (old, fp))
     started = api.boot(a.env, a.boot_timeout, a.cold)
     try:
-        time.sleep(a.settle * a.pace)
-        try: api.screen(timeout=60)
+        try: api.screen(timeout=180)                           # "running" comes before the first UI, by minutes on a loaded host
         except HmiRestarted: api.recover()
+        if started: time.sleep(a.settle * a.pace)              # services start after the UI: until then menu entries are "not available"
         for sc in profile['scenes']:                           # comparing: the stored home screen says whether the home steps worked
             if is_home(sc) and not a.update and os.path.exists(path(sc)):
                 with open(path(sc), 'rb') as f: api.anchor = f.read(), sc_mask(profile, sc)
@@ -493,13 +505,13 @@ def main(argv=None):
     ap.add_argument('--retries', type=int, default=2, help='extra attempts per scene (default 2)')
     ap.add_argument('--pace', type=float, default=1.0, help='multiply every wait (2 = a host twice as slow)')
     ap.add_argument('--boot-timeout', type=int, default=600)
-    ap.add_argument('--settle', type=float, default=3.0, help='seconds to wait after boot before the first scene')
+    ap.add_argument('--settle', type=float, default=30.0, help='seconds to wait after a boot, once there is a UI, before the first scene (default 30)')
     ap.add_argument('--cold', action='store_true', help='cold boot (this rewrites the environment snapshot)')
     ap.add_argument('--cell-tol', type=float, default=12.0, help='luma change (0-255) a grid cell may show before it counts as different')
     ap.add_argument('--max-bad', type=float, default=0.01, help='fraction of different cells tolerated')
     ap.add_argument('--stop', action='store_true', help='stop the environment at the end, if this run started it')
     a = ap.parse_args(argv)
-    api = Api('http://127.0.0.1:%d' % a.port, a.pace); proc = None
+    api = Api('http://127.0.0.1:%d' % a.port, a.pace); api.settle = a.settle; proc = None
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     try:
         with only_one(a.port):
@@ -521,4 +533,5 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))      # unwind, so that a killed run does not leave its server and VM behind
     sys.exit(main())
