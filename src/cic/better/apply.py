@@ -12,10 +12,13 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-# Exact normalized SHA-256 from the first Better release, c71aa98d.
+# Normalized SHA-256 from c71aa98d and 88855c15. Each delta goes straight
+# to the current release, and the final hash must match versions.json.
 UPGRADES = {
     ("target/sh4/op_helper.c", "1018a969f914cc3b2ac83fd9f14e2d13798283837c5b1b40ec484631a3ca9493"):
         "op_helper.c.parking.patch",
+    ("target/sh4/op_helper.c", "278dc073c68aaaba006e00516607281bce3e0e0cc532547572ad9863710a6742"):
+        "op_helper.c.span.patch",
 }
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 

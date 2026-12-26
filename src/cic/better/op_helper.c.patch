@@ -1,6 +1,6 @@
 --- a/target/sh4/op_helper.c
 +++ b/target/sh4/op_helper.c
-@@ -512,3 +512,867 @@
+@@ -512,3 +512,869 @@
          env->fregs[bank_vector + i] = r[i];
      }
  }
@@ -394,7 +394,8 @@
 +        FFB(24)!=0xff0000 || FFB(28)!=8 || FFB(32)!=0xff00 ||
 +        FFB(36)!=0 || FFB(40)!=255 || FFB(48)!=1 || FFB(52)!=1 ||
 +        FFB(60)!=4 || FFB(64)!=0xcc || FFB(68)!=0 || FFB(72)!=0 ||
-+        FFB(76)!=0 || FFB(108)!=0 || FFB(116)!=1 || p[120]!=255) {
++        FFB(76)!=0 || FFB(108)!=0 || p[120]!=255 ||
++        FFB(116)!=((ldl_le_p(obj+16)>>14)&1u)) {
 +        return 0;
 +    }
 +    count=LOCAL(mode==1?0x188:0x21c);
@@ -405,6 +406,7 @@
 +    mask=(flags&0x2000)?ldl_le_p(obj+100):0;
 +    rop=ldl_le_p(obj+64);
 +    uint32_t weight=ldl_le_p(obj+68);
++    if (!(flags&0x4000) && flags!=(mode==1?0x0008u:0x2008u)) {return 0;}
 +    if (((rop&0x40000) && weight>255) || flags&16 || (src|dst)&3) {return 0;}
 +    unsigned n=MIN(count-index,cic_page_items(dst,4));
 +    if (mode==1) {
