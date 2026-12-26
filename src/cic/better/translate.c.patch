@@ -1,0 +1,240 @@
+--- a/target/sh4/translate.c
++++ b/target/sh4/translate.c
+@@ -1828,6 +1828,23 @@
+ #endif
+ 
+         tcg_gen_movi_i32(cpu_flags, ctx->envflags);
++#ifndef CONFIG_USER_ONLY
++        /* CIC_RTE126: RTE restores SR before this indivisible delay slot.
++         * The preceding CPU interrupt check must skip the slot. After it,
++         * return to cpu_handle_interrupt once rather than chaining straight
++         * into a hot cached TB with an already pending level interrupt.
++         * The environment is evaluated at translation, never per execution. */
++        if ((old_flags & TB_FLAG_DELAY_SLOT_RTE) && getenv("CIC_FRAME")) {
++            const char *rte126 = getenv("CIC_TMU126_RTE");
++            if (!rte126 || !strcmp(rte126, "1")) {
++                tcg_gen_mov_i32(cpu_pc, cpu_delayed_pc);
++                tcg_gen_discard_i32(cpu_delayed_pc);
++                tcg_gen_exit_tb(NULL, 0);
++                ctx->base.is_jmp = DISAS_NORETURN;
++                return;
++            }
++        }
++#endif
+         if (old_flags & TB_FLAG_DELAY_SLOT_COND) {
+             gen_delayed_conditional_jump(ctx);
+         } else {
+@@ -2292,6 +2309,213 @@
+ #endif
+ 
+     ctx->opcode = translator_lduw(env, &ctx->base, ctx->base.pc_next);
++    /* Optional virtual F02 terminal adapter for the 03A6 Root image.
++     * The actual CAN property has already been recorded at this point.
++     * In Entertainment (22), busStateChanged on CAN-up is a no-op.
++     * Deliver the missing clamp event via the original requestor callback
++     * instead. The firmware controls the timer and transition to Application.
++     * Other modes, input packets, firmware and timer values stay unchanged. */
++    if (dcbase->pc_next == 0x08231604u && ctx->opcode == 0x410b &&
++        !(ctx->envflags & TB_FLAG_DELAY_SLOT_MASK) && IS_USER(ctx) &&
++        !getenv("CIC_IOC3")) {
++        const char *klr = getenv("CIC_F02_TERMINAL");
++        static const uint16_t trailer[] = {
++            0x0009, 0x6fe3, 0x4f26, 0x000b, 0x6ef6, 0x03b0, 0x0128,
++            0x58ac, 0x0823
++        };
++        unsigned j = 0;
++        while ((!klr || !strcmp(klr, "1")) && !getenv("CIC_PARKED") && getenv("CIC_FRAME") && j < ARRAY_SIZE(trailer) &&
++               translator_lduw(env, dcbase, dcbase->pc_next + 2 + 2*j) == trailer[j]) {
++            ++j;
++        }
++        if (j == ARRAY_SIZE(trailer)) {
++            TCGLabel *normal = gen_new_label();
++            TCGv a = tcg_temp_new();
++            TCGv v = tcg_temp_new();
++            gen_helper_cic_pixel(tcg_env, tcg_constant_i32(0xc1156001u));
++            /* r2 is CPOnOffRequestorCic, r4 is its state machine,
++             * r5 points to the CAN property and r6 to update type 2. */
++            tcg_gen_brcondi_i32(TCG_COND_NE, REG(1), 0x082358ac, normal);
++            tcg_gen_brcondi_i32(TCG_COND_NE, REG(0), 0x128, normal);
++            tcg_gen_addi_i32(a, REG(2), 0x3b0);
++            tcg_gen_brcond_i32(TCG_COND_NE, a, REG(4), normal);
++            tcg_gen_qemu_ld_i32(v, REG(5), ctx->memidx, MO_TEUL | MO_ALIGN);
++            tcg_gen_brcondi_i32(TCG_COND_NE, v, 1, normal);
++            tcg_gen_qemu_ld_i32(v, REG(6), ctx->memidx, MO_TEUL | MO_ALIGN);
++            tcg_gen_brcondi_i32(TCG_COND_NE, v, 2, normal);
++            tcg_gen_qemu_ld_i32(v, REG(4), ctx->memidx, MO_TEUL | MO_ALIGN);
++            tcg_gen_brcondi_i32(TCG_COND_NE, v, 0x08451f4c, normal);
++            tcg_gen_addi_i32(a, REG(4), 20);
++            tcg_gen_qemu_ld_i32(v, a, ctx->memidx, MO_TEUL | MO_ALIGN);
++            tcg_gen_brcondi_i32(TCG_COND_NE, v, 22, normal);
++            tcg_gen_addi_i32(a, REG(4), 16);
++            tcg_gen_qemu_ld_i32(v, a, ctx->memidx, MO_TEUL | MO_ALIGN);
++            tcg_gen_brcondi_i32(TCG_COND_NE, v, 0, normal);
++            gen_helper_cic_pixel(tcg_env, tcg_constant_i32(0xc1156002u));
++            /* Both arguments are const values of 2 (Clamp R, update).
++             * Use the existing read-only parameter for both. */
++            tcg_gen_mov_i32(REG(4), REG(2));
++            tcg_gen_mov_i32(REG(5), REG(6));
++            tcg_gen_movi_i32(REG(1), 0x082316c8);
++            gen_set_label(normal);
++        }
++    }
++    /* CIC_CAD143 local per-frame timing */
++    if (dcbase->pc_next >= 0x082046d4 && dcbase->pc_next <= 0x08d87232 &&
++        !(ctx->envflags & TB_FLAG_DELAY_SLOT_MASK)) {
++        uint32_t cad143 = 0;
++        switch (dcbase->pc_next) {
++        case 0x08ac6930u: if (ctx->opcode == 0x2fc6) { cad143 = 0xca014300u; } break;
++        case 0x08ac6942u: if (ctx->opcode == 0x6fe3) { cad143 = 0xca014301u; } break;
++        case 0x08ac6bd8u: if (ctx->opcode == 0xd028) { cad143 = 0xca014302u; } break;
++        case 0x08ac6eb8u: if (ctx->opcode == 0x2f86) { cad143 = 0xca014303u; } break;
++        case 0x08ac6b46u: if (ctx->opcode == 0xd040) { cad143 = 0xca014304u; } break;
++        case 0x08ac6bfcu: if (ctx->opcode == 0xd022) { cad143 = 0xca014305u; } break;
++        case 0x08ac6b6cu: if (ctx->opcode == 0x0103) { cad143 = 0xca014306u; } break;
++        case 0x08204b7eu: if (ctx->opcode == 0x410b) { cad143 = 0xca014307u; } break;
++        case 0x08204942u: if (ctx->opcode == 0x410b) { cad143 = 0xca014308u; } break;
++        case 0x082047beu: if (ctx->opcode == 0x410b) { cad143 = 0xca014309u; } break;
++        case 0x08d87232u: if (ctx->opcode == 0x410b) { cad143 = 0xca01430au; } break;
++        case 0x08aeca74u: if (ctx->opcode == 0x0103) { cad143 = 0xca01430bu; } break;
++        case 0x08aecb18u: if (ctx->opcode == 0x0103) { cad143 = 0xca01430cu; } break;
++        case 0x08ae39f0u: if (ctx->opcode == 0x2f86) { cad143 = 0xca01430du; } break;
++        case 0x082046d4u: if (ctx->opcode == 0x400b) { cad143 = 0xca01430eu; } break;
++        case 0x082046d8u: if (ctx->opcode == 0x2008) { cad143 = 0xca01430fu; } break;
++        case 0x082047d0u: if (ctx->opcode == 0x410b) { cad143 = 0xca014310u; } break;
++        case 0x082047d4u: if (ctx->opcode == 0xd21f) { cad143 = 0xca014311u; } break;
++        case 0x08ae708au: if (ctx->opcode == 0xd177) { cad143 = 0xca014312u; } break;
++        case 0x08ae70c2u: if (ctx->opcode == 0xd16c) { cad143 = 0xca014313u; } break;
++        case 0x08ae7110u: if (ctx->opcode == 0x6493) { cad143 = 0xca014314u; } break;
++        case 0x08ae7162u: if (ctx->opcode == 0xd152) { cad143 = 0xca014315u; } break;
++        case 0x08ae71a6u: if (ctx->opcode == 0xd143) { cad143 = 0xca014316u; } break;
++        case 0x08ae71f4u: if (ctx->opcode == 0xd133) { cad143 = 0xca014317u; } break;
++        case 0x08ac6cf4u: if (ctx->opcode == 0x2f86) { cad143 = 0xca014318u; } break;
++        case 0x08ac6e54u: if (ctx->opcode == 0x000b) { cad143 = 0xca014319u; } break;
++        case 0x08ac6cc2u: if (ctx->opcode == 0x0103) { cad143 = 0xca01431au; } break;
++        case 0x08ac6cc6u: if (ctx->opcode == 0x2888) { cad143 = 0xca01431bu; } break;
++        case 0x08ac6be2u: if (ctx->opcode == 0x0103) { cad143 = 0xca01431cu; } break;
++        case 0x08ac6be6u: if (ctx->opcode == 0xd00f) { cad143 = 0xca01431du; } break;
++        case 0x08ac6b74u: if (ctx->opcode == 0x0103) { cad143 = 0xca01431eu; } break;
++        case 0x08ac6b78u: if (ctx->opcode == 0xd138) { cad143 = 0xca01431fu; } break;
++        case 0x08aec9eeu: if (ctx->opcode == 0x0103) { cad143 = 0xca014320u; } break;
++        case 0x08aec9f2u: if (ctx->opcode == 0x2008) { cad143 = 0xca014321u; } break;
++        case 0x08aecb9eu: if (ctx->opcode == 0x0103) { cad143 = 0xca014322u; } break;
++        case 0x08aecba2u: if (ctx->opcode == 0x2008) { cad143 = 0xca014323u; } break;
++        case 0x08aecb6eu: if (ctx->opcode == 0x0103) { cad143 = 0xca014324u; } break;
++        case 0x08aecb72u: if (ctx->opcode == 0x6fe3) { cad143 = 0xca014325u; } break;
++        case 0x08aece86u: if (ctx->opcode == 0x0103) { cad143 = 0xca014326u; } break;
++        case 0x08aece8au: if (ctx->opcode == 0xa004) { cad143 = 0xca014327u; } break;
++        case 0x08aece90u: if (ctx->opcode == 0x0103) { cad143 = 0xca014328u; } break;
++        case 0x08aece94u: if (ctx->opcode == 0x6283) { cad143 = 0xca014329u; } break;
++        case 0x08aed448u: if (ctx->opcode == 0x0103) { cad143 = 0xca01432au; } break;
++        case 0x08aed44cu: if (ctx->opcode == 0x6fe3) { cad143 = 0xca01432bu; } break;
++        case 0x08aed1ccu: if (ctx->opcode == 0x0103) { cad143 = 0xca01432cu; } break;
++        case 0x08aed1d0u: if (ctx->opcode == 0x2008) { cad143 = 0xca01432du; } break;
++        case 0x08aed474u: if (ctx->opcode == 0x0103) { cad143 = 0xca01432eu; } break;
++        case 0x08aed478u: if (ctx->opcode == 0x6fe3) { cad143 = 0xca01432fu; } break;
++        case 0x08aed7b6u: if (ctx->opcode == 0x0103) { cad143 = 0xca014330u; } break;
++        case 0x08aed7bau: if (ctx->opcode == 0xd22c) { cad143 = 0xca014331u; } break;
++        case 0x08aed37eu: if (ctx->opcode == 0x0103) { cad143 = 0xca014332u; } break;
++        case 0x08aed382u: if (ctx->opcode == 0x2008) { cad143 = 0xca014333u; } break;
++        case 0x08995d0cu: if (ctx->opcode == 0x2f86) { cad143 = 0xca014334u; } break;
++        case 0x08995d40u: if (ctx->opcode == 0x000b) { cad143 = 0xca014335u; } break;
++        }
++        if (cad143) {
++            const char *trace143 = getenv("CIC_CAD143");
++            if (trace143 && !strcmp(trace143, "1")) {
++                gen_helper_cic_pixel(tcg_env, tcg_constant_i32(cad143));
++            }
++        }
++    }
++    if (dcbase->num_insns == 1 && !(ctx->envflags & TB_FLAG_DELAY_SLOT_MASK)) {
++        uint32_t pc=dcbase->pc_next;
++        if ((pc==0x783066ba && ctx->opcode==0x9099) ||
++            (pc==0x783077a6 && ctx->opcode==0x19b4)) {
++            static const uint16_t marks[2][11] = {
++                {0x9099,0x02ee,0x2228,0x8b1e,0x7ff8,0x70d0,0x03ee,0x2f32,0x701c,0x06ee,0x1f61},
++                {0x19b4,0x519a,0x31bc,0x1915,0x905c,0x06ee,0x516d,0x2118,0x892e,0x70bc,0x07ee}
++            };
++            unsigned j=pc==0x783077a6,i=1;
++            while(i<11 && translator_lduw(env,dcbase,pc+2*i)==marks[j][i]){i++;}
++            /* cic-render143 */
++            unsigned dest=j?0x78307a66u:0x7830685cu;
++            if (i==11 && !use_exit_tb(ctx) &&
++                translator_lduw(env,dcbase,dest-4)==0x410b &&
++                translator_lduw(env,dcbase,dest-2)==0x0009 &&
++                translator_lduw(env,dcbase,dest)==0x7f08) {
++                TCGv_i32 completed=tcg_temp_new_i32();
++                TCGLabel *fallback=gen_new_label();
++                gen_helper_cic_tail143(completed,tcg_env,tcg_constant_i32(j+1));
++                tcg_gen_brcondi_i32(TCG_COND_EQ,completed,0,fallback);
++                tcg_gen_movi_i32(cpu_pc,dest);
++                tcg_gen_lookup_and_goto_ptr();
++                gen_set_label(fallback);
++            }
++        }
++        if ((pc&0xfff)==0x500 || (pc&0xfff)==0x540) {
++            static const uint16_t match[2][10] = {
++                {0x6146,0x6219,0x4118,0x4219,0x212b,0x2312,0x7304,0x70ff,0x88ff,0x8bf5},
++                {0x6276,0x6129,0x4118,0x4219,0x212b,0x2312,0x7304,0x70ff,0x88ff,0x8bf5}
++            };
++            int k=(pc>>6)&1;
++            if (ctx->opcode==match[k][0]) {
++                int i=1;
++                while(i<10 && translator_lduw(env,dcbase,pc+2*i)==match[k][i]) {
++                    i++;
++                }
++                if (i==10) {
++                    gen_helper_cic_pixel(tcg_env,tcg_constant_i32(k?7:4));
++                }
++            }
++        }
++
++        if (pc==0x78310160 && ctx->opcode==0x2f86 && !use_exit_tb(ctx)) {
++            static const uint16_t code[] = {
++                0x2f86,0x2f96,0x2fa6,0x2fb6,0x2fd6,0x2fe6,0x4f22,0x7fd8,
++                0x6ef3,0x2e42,0x6853,0xea00
++            };
++            unsigned i=1;
++            while(i<ARRAY_SIZE(code) &&
++                  translator_lduw(env,dcbase,pc+2*i)==code[i]) {i++;}
++            if(i==ARRAY_SIZE(code)) {
++                TCGv_i32 success=tcg_temp_new_i32();
++                TCGLabel *normal=gen_new_label();
++                gen_helper_cic_quick(success,tcg_env);
++                tcg_gen_brcondi_i32(TCG_COND_EQ,success,0,normal);
++                tcg_gen_movi_i32(cpu_pc,0x783136c0);
++                tcg_gen_lookup_and_goto_ptr();
++                gen_set_label(normal);
++            }
++        }
++        if (pc==0x782e7580 && ctx->opcode==0x2232) {
++            static const uint16_t signature[] = {0x2232,0x7204,0x70ff,0x88ff,0x8bfa};
++            unsigned i=1;
++            while (i<ARRAY_SIZE(signature) &&
++                   translator_lduw(env,dcbase,pc+2*i)==signature[i]) {i++;}
++            if (i==ARRAY_SIZE(signature)) {
++                gen_helper_cic_pixel(tcg_env,tcg_constant_i32(5));
++            }
++        }
++        if (pc==0x8d54790 && ctx->opcode==0x61d4) {
++            static const uint16_t signature[] = {0x61d4,0x6053,0x0814,0x4210,0x8ffa,0x7501};
++            unsigned i=1;
++            while (i<ARRAY_SIZE(signature) &&
++                   translator_lduw(env,dcbase,pc+2*i)==signature[i]) {i++;}
++            if (i==ARRAY_SIZE(signature)) {
++                gen_helper_cic_pixel(tcg_env,tcg_constant_i32(6));
++            }
++        }
++        if (pc==0x8af3598 && ctx->opcode==0x6206) {
++            static const uint16_t signature[] = {0x6206,0x6123,0x4118,0x2149,0x4229,0x4219,0x212b,0x2312,0x7701,0x6161,0x611d,0x3177,0x8df2,0x7304};
++            unsigned i=1;
++            while (i<ARRAY_SIZE(signature) &&
++                   translator_lduw(env,dcbase,pc+2*i)==signature[i]) {i++;}
++            if (i==ARRAY_SIZE(signature)) {
++                gen_helper_cic_pixel(tcg_env,tcg_constant_i32(8));
++            }
++        }
++    }
++
+     decode_opc(ctx);
+     ctx->base.pc_next += 2;
+ }

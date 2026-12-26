@@ -2,6 +2,8 @@
 window.IDE = window.IDE || {}; IDE.LANG_DATA = IDE.LANG_DATA || {};
 IDE.LANG_DATA.es = {
   dict: {
+    "Waiting for iDrive controller": "Esperando al controlador iDrive",
+    "CIC off · last frame": "CIC apagado · último fotograma",
     "IDEMu Better – iDrive emulator": "IDEmu – emulador de iDrive",
     "IDEMu Better – home": "IDEmu – inicio",
     "Main": "Principal",

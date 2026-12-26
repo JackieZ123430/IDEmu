@@ -6,6 +6,8 @@ frame.rgb (CIC_FRAME) e recebe rotor/teclas por um socket (CIC_INPUT). Detalhes 
 """
 import collections, glob, hashlib, importlib.util, json, os, shutil, socket, subprocess, threading, time
 from . import runtime, ipc, hostos
+from .cic_power import Power
+from .cic_cpu import place_guest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'cic')
@@ -181,6 +183,8 @@ class CicRuntime(runtime.Runtime):
     def __init__(self, env_dir, env):
         runtime.Runtime.__init__(self, env_dir, env)
         self.ctl = self.run; self._sock = None; self.zbe = None; self.vehicle = {}
+        self._power = Power(self.run)
+        self._controller_at = None
 
     def snapshot_info(self): return {'valid': False, 'size': 0, 'enabled': False}
     def drop_snapshot(self): pass
@@ -190,6 +194,8 @@ class CicRuntime(runtime.Runtime):
         if os.path.isfile(DEV_QEMU) and (not os.path.isfile(QEMU) or os.path.getmtime(DEV_QEMU) > os.path.getmtime(QEMU)):
             shutil.copy2(DEV_QEMU, QEMU)               # QEMU recompilado por src/cic/build.sh
         if not image_ready(): raise RuntimeError('imagem do CIC não montada: compile o ambiente')
+        self._controller_at = None
+        self._power.reset()
         if image_stale():
             self.con.append('[idemu] atualizando o IFS de boot do CIC (roteiro de boot novo)')
             rebuild_ifs(log=lambda m: self.con.append('[idemu] ' + str(m)))
@@ -242,6 +248,9 @@ class CicRuntime(runtime.Runtime):
             env.pop('CIC_DISPLAY', None)
             out = open(os.path.join(self.run, 'qemu.out'), 'wb')
             self._spawn('q', cmd, stdout=out, stderr=subprocess.STDOUT, env=env)
+            mask = place_guest(self.q)
+            if mask:
+                self.con.append('[idemu] CIC CPU mask 0x%x' % mask)
             linked = self._links()
             self._start_gps()
             # console QNX (ksh na SCIF1) para o SSH e o shell.sock; o ShellMux espera o QEMU criar o socket (Windows: a porta TCP do chardev)
@@ -334,6 +343,29 @@ class CicRuntime(runtime.Runtime):
             self._sock = None
     def status(self):
         s = runtime.Runtime.status(self); s['kind'] = self.kind; s['disp'] = list(self.disp)
+        zbe = self.zbe
+        ready = bool(zbe and zbe.configured)
+        active = s['state'] in ('running', 'booting')
+        mode, off = self._power.read() if active else (None, False)
+        s.update(cic_operating_state=mode, cic_hmi_shutdown=off,
+                 cic_rotary_ready=active and ready and not off)
+        if s['state'] == 'running':
+            marks = dict(s.get('marks') or {})
+            if off:
+                s.update(boot_step='CIC desligado', cic_rotary_warning=True)
+            elif not ready:
+                # The first bitmap can precede the 0xE5 configuration by several seconds.
+                elapsed = s['uptime_s'] - marks.get('HMIReady', marks.get('running', 0))
+                if elapsed < 15:
+                    s.update(state='booting', boot_pct=98, boot_step='iDrive · ZBE')
+                else:
+                    s.update(cic_rotary_warning=True)
+            else:
+                if self._controller_at is None:
+                    self._controller_at = s['uptime_s']
+                marks['displayed'] = marks.get('running')
+                marks['controller'] = self._controller_at
+                s['marks'] = marks
         return s
 
     # ---------- entrada: controlador iDrive virtual ----------

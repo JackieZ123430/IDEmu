@@ -1,0 +1,102 @@
+--- a/hw/block/pflash_cfi02.c
++++ b/hw/block/pflash_cfi02.c
+@@ -824,6 +824,89 @@
+     assert(0x0c + pri_ofs < ARRAY_SIZE(pfl->cfi_table));
+ }
+ 
++/* Durations only, in the transient CFI image for this simulated machine.
++ * Leave all shape, layer, easing, alpha, controls and vehicle timers alone. */
++static void cic_motion(uint8_t *mem, uint64_t size)
++{
++    if (size!=(128u << 20) || !getenv("CIC_FRAME")) {return;}
++    const char *override=getenv("CIC_MOTION_PERCENT");
++    int percent=override?atoi(override):72;
++    if (percent<15 || percent>=100) {return;}
++    uint8_t *p=mem+0x3dc3f28;
++    char *sum=g_compute_checksum_for_data(G_CHECKSUM_SHA256,p,0x2274);
++    bool match=sum && !strcmp(sum,"4b7883a7566694c3372f958a3c687fd5e26029e2f5cdc9760bbd2d835592310e");
++    g_free(sum);
++    if(!match){return;}
++    static const struct { uint16_t pos; uint8_t count, stride; } tracks[] = {
++        {0,2,3},{6,2,3},{12,2,3},{18,2,3},{24,2,3},{30,2,3},
++        {36,11,2},{58,11,2},{80,2,3},{86,5,3},{101,4,3},{113,4,3},
++        {125,5,3},{140,4,3},{152,4,3},{164,12,2},{188,12,2},{212,6,3},
++        {230,5,3},{245,5,3},{260,5,3},{275,5,3},{290,5,3},{305,5,3},
++        {320,12,2},{344,13,2},{370,5,3},{385,5,3},{400,4,3},{412,5,3},
++        {427,4,3},{439,4,3},{451,4,3},{463,12,2},{487,12,2},{511,5,3},
++        {526,6,3},{544,5,3},{559,6,3},{577,5,3},{592,5,3},{607,5,3},
++        {622,13,2},{648,13,2},{674,6,3},{692,5,3},{707,4,3},{719,4,3},
++        {731,4,3},{743,4,3},{755,4,3},{767,12,2},{791,12,2},{815,5,3},
++        {830,5,3},{845,5,3},{860,5,3},{875,5,3},{890,5,3},{905,5,3},
++        {920,12,2},{944,13,2},{970,5,3},{985,5,3},{1000,4,3},{1012,4,3},
++        {1024,5,3},{1039,4,3},{1051,4,3},{1063,12,2},{1087,12,2},{1111,6,3},
++        {1129,5,3},{1144,5,3},{1159,5,3},{1174,5,3},{1189,5,3},{1204,5,3},
++        {1219,12,2},{1243,13,2},{1269,5,3},{1284,5,3},{1299,4,3},{1311,4,3},
++        {1323,5,3},{1338,4,3},{1350,4,3},{1362,12,2},{1386,12,2},{1410,6,3},
++        {1428,5,3},{1443,5,3},{1458,5,3},{1473,5,3},{1488,5,3},{1503,5,3},
++        {1518,12,2},{1542,13,2},{1568,5,3},{1583,4,3},{1595,4,3},{1607,4,3},
++        {1619,4,3},{1631,4,3},{1643,4,3},{1655,12,2},{1679,12,2},{1703,5,3},
++        {1718,5,3},{1733,5,3},{1748,5,3},{1763,5,3},{1778,5,3},{1793,5,3},
++        {1808,12,2},{1832,13,2},{1858,5,3},{1893,5,3},{1908,4,3},{1920,4,3},
++        {1932,5,3},{1947,4,3},{1959,4,3},{1971,12,2},{1995,12,2},{2019,6,3},
++        {2037,4,3},{2049,5,3},{2064,4,3},{2076,4,3},{2088,5,3},{2103,4,3},
++        {2115,4,3},{2127,12,2},{2151,12,2},{2175,6,3},{2193,4,3}
++    };
++    {
++        char *ctx=g_compute_checksum_for_data(G_CHECKSUM_SHA256,mem+0x368f8e0,36);
++        if (ctx && !strcmp(ctx,"046d3ba62a0fa7eb13c7c65cf158954bbac1382945d352cc26ee71037533a500")) {
++            mem[0x368f8ec]=10;
++            fprintf(stderr,"CIC: peer update 10 ms in memory\n");
++        }
++        g_free(ctx);
++    }
++    {
++        char *ctx=g_compute_checksum_for_data(G_CHECKSUM_SHA256,mem+0x355ecc0,36);
++        if (ctx && !strcmp(ctx,"0afebc06780f0dc3efd1a83296fa15b7c1ab1ca0bdec1ae6290d5b15196c8cdb")) {
++            mem[0x355eccc]=12;
++            fprintf(stderr,"CIC: list update 12 ms in memory\n");
++        }
++        g_free(ctx);
++    }
++    /* F02 uses native exit clocks while keeping fast list and pointer updates.
++     * Keep all tracks in each layout on the same clock. 0x2274 LUT hash above
++     * identifies this HMI's groups and ordering, verified from the AID symbols. */
++    const char *return156=getenv("CIC_EXIT_PERCENT");
++    const char *shared156=getenv("CIC_CHANGE_PERCENT");
++    unsigned ret156=return156 ? (unsigned)atoi(return156) : 100;
++    unsigned change156=shared156 ? (unsigned)atoi(shared156) : 100;
++    if (ret156<15 || ret156>100) {ret156=percent;}
++    if (change156<15 || change156>100) {change156=percent;}
++    if (ret156!=(unsigned)percent || change156!=(unsigned)percent) {
++        fprintf(stderr,"CIC: return layouts %u%%, shared change layouts %u%%\n",
++                ret156,change156);
++    }
++    unsigned edits=0;
++    for(unsigned i=0;i<ARRAY_SIZE(tracks);i++) {
++        /* 9..26 CHANGE/LONG, 63..98 TODESKTOP/LONG & CHANGEDIRECT/LONG,
++         * 127..136 VTCLOSE. CHANGEDIRECT can occur on forward navigation too. */
++        unsigned scale156 = (i>=9 && i<27) ? change156 :
++                            ((i>=63 && i<99) || i>=127) ? ret156 : (unsigned)percent;
++        for (unsigned j=1;j<tracks[i].count;j++) {
++            uint8_t *time_ptr=p+4*(tracks[i].pos+j*tracks[i].stride);
++            unsigned t=ldl_le_p(time_ptr);
++            stl_le_p(time_ptr,(t*scale156+50)/100);
++            edits++;
++        }
++    }
++    fprintf(stderr,"CIC: %u animation timestamps at %d%% base duration in memory\n",edits,percent);
++}
++
+ static void pflash_cfi02_realize(DeviceState *dev, Error **errp)
+ {
+     ERRP_GUARD();
+@@ -921,6 +1004,9 @@
+         }
+     }
+ 
++    if (pfl->name && !strcmp(pfl->name,"cic.flash")) {
++        cic_motion((uint8_t *)pfl->storage,pfl->chip_len);
++    }
+     /* Only 11 bits are used in the comparison. */
+     pfl->unlock_addr0 &= 0x7FF;
+     pfl->unlock_addr1 &= 0x7FF;

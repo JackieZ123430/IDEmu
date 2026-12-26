@@ -7,6 +7,7 @@
 - 可以同时启动多个车机环境。环境卡片中的「打开车机」链接可以分别在新标签页打开，画面和输入按各自的环境路由处理。遇到环境之间重复配置的 SSH、CAN 或 GPS 端口时，本次启动会使用不同端口。
 - 方向键左右旋转，上下倾斜，Shift + 左右横向倾斜，Enter 或空格确认。M/B/O/C/R/T/N 对应 MENU/BACK/OPTION/MEDIA/MAP/COM/NAV。
 - 用有权使用的 PSdZData 在本机提供固件。源码包不含 BMW 固件或生成后的镜像。
+- Windows x64 的 [CIC High 渲染和旋钮](docs/CIC-Better-zh.md) 支持 WGL 图层合成、软件回退、菜单动画计时和旋钮就绪检测。已有安装要重新编译 CIC 引擎并重启该虚拟机。
 
 新建环境按主机类型选择 CIC、NBT Evo、MGU18 或 MGU22。CCC 暂未支持。NBT Evo 的不同界面布局在参数页选择。MGU22 是主机名称，G80 LCI M3 所用的原厂界面为 iDrive 8.5。MGU18 中控可选导入 4,144 字节的 `rawcodingdata`，要求原始编码来自相同 HMI 版本。
 

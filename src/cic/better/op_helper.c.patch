@@ -1,0 +1,867 @@
+--- a/target/sh4/op_helper.c
++++ b/target/sh4/op_helper.c
+@@ -512,3 +512,864 @@
+         env->fregs[bank_vector + i] = r[i];
+     }
+ }
++
++/* Pure emulation of the CIC Carmine color swizzle loops. One page at
++ * a time and leave the last word for the guest to set T, r1 and r2.
++ * No asynchronous device buffers, no crossing a guest page per access. */
++#include "accel/tcg/probe.h"
++bool cic_fill135(CPUSH4State *, uint32_t, MMUAccessType);
++static uint8_t *cic_view(CPUSH4State *env, uint32_t addr, int len,
++                         MMUAccessType kind)
++{
++    void *host = NULL;
++    int idx = cpu_mmu_index(env_cpu(env), false);
++    if (!addr || addr>=0x80000000U || (addr & 4095) + len > 4096) {
++        return NULL;
++    }
++    int flags = probe_access_flags(env,addr,len,kind,idx,true,&host,0);
++    if (!host && cic_fill135(env,addr,kind)) {
++        flags=probe_access_flags(env,addr,len,kind,idx,true,&host,0);
++    }
++    return flags ? NULL : host;
++}
++static void cic_span(CPUSH4State *env, unsigned index)
++{
++    uint32_t *r = env->gregs;
++    uint32_t count=r[0], src=r[index], dst=r[3], n;
++    if (count < 4 || count > 4096 || ((src|dst)&3)) {
++        return;
++    }
++    n=MIN(count,MIN(4096-(src&4095),4096-(dst&4095))>>2);
++    if (!n || (src < dst && dst-src<n*4) || (dst<src && src-dst<n*4)) {
++        return;
++    }
++    const uint32_t *a=(const uint32_t*)cic_view(env,src,4*n,MMU_DATA_LOAD);
++    if (!a) {
++        return;
++    }
++    uint32_t *b=(uint32_t*)cic_view(env,dst,4*n,MMU_DATA_STORE);
++    if (!b) {
++        return;
++    }
++    if (index==4) {
++        for (unsigned i=0;i<n;i++) {
++            uint32_t x=ldl_le_p(a+i);
++            stl_le_p(b+i,(x<<8)|(x>>24));
++        }
++    } else {
++        for (unsigned i=0;i<n;i++) {
++            uint32_t x=ldl_le_p(a+i);
++            stl_le_p(b+i,(x>>8)|(x<<24));
++        }
++    }
++    r[index]+=n*4;
++    r[3]+=n*4;
++    r[0]-=n;
++}
++
++
++/* CIC 008_090_002. The final pixel in each scanline is intentionally
++ * interpreted by the guest to leave exact caller-clobbered registers. */
++static inline uint32_t cic_mix(uint32_t s, uint32_t d, unsigned alpha)
++{
++    /* ffb at 0x10364: bias 255 then arithmetic shift by 8.  Using /255
++     * or rounding to nearest would change text and antialiased edges. */
++    const uint32_t rb=0xff00ffu, ga=0xff00u;
++    unsigned inv=255-alpha;
++    uint32_t x=((s&rb)*alpha+(d&rb)*inv+rb)>>8;
++    uint32_t y=((s&ga)*alpha+(d&ga)*inv+ga)>>8;
++    return (alpha<<24)|(x&rb)|(y&ga);
++}
++
++static unsigned cic_page_items(uint32_t vaddr, unsigned size)
++{
++    return (4096 - (vaddr & 4095)) / size;
++}
++
++/* Fused SH4 scan lines of libffb 008_090_002, with the exact 32bpp
++ * Carmine callbacks at 782e74e0/782e7520. These routines copy whole rows
++ * through private scratch buffers. Consume a bounded prefix, preserving
++ * the last row for the original routines and their caller-visible state. */
++typedef struct CicCounts {
++    uint64_t calls[3],valid[3],lines[3],done[3],pixels[3],miss[3],slow[3];
++    int64_t last;
++    FILE *file;
++} CicCounts;
++static CicCounts counts134;
++
++static void cic_counts134(int m)
++{
++    CicCounts *st=&counts134;
++    if (((++st->calls[m])&0xff) !=1) {return;}
++    int64_t now=g_get_monotonic_time();
++    if (now-st->last<250000) {return;}
++    st->last=now;
++    if (!st->file) {
++        if (!getenv("CIC_FRAME")) {return;}
++        char *name=g_strdup_printf("%s.sum",getenv("CIC_FRAME"));
++        st->file=fopen(name,"wb");
++        g_free(name);
++        if (!st->file) {return;}
++    }
++    for (int k=1;k<3;k++) {
++        fprintf(st->file,"%" PRId64 " %d %" PRIu64 " %" PRIu64 " %" PRIu64
++            " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
++            now,k,st->calls[k],st->valid[k],st->lines[k],st->done[k],st->pixels[k],
++            st->miss[k],st->slow[k]);
++    }
++    fflush(st->file);
++}
++static inline uint8_t *cic_linear134(CPUSH4State *env,uint32_t va,unsigned len,
++                                     MMUAccessType kind)
++{
++    if (len<1 || len>8192 || va<0x1000U || va>0x7fffc000U) {return NULL;}
++    unsigned n=MIN(len,4096u-(va&4095));
++    uint8_t *first=cic_view(env,va,n,kind);
++    if (!first) {return NULL;}
++    while (n<len) {
++        unsigned step=MIN(len-n,4096u);
++        if (cic_view(env,va+n,step,kind)!=first+n) {return NULL;}
++        n+=step;
++    }
++    return first;
++}
++static bool cic_ckpair134(CPUSH4State *env,uint32_t addr)
++{
++    if ((addr&3)||addr<0x1000U||addr>0x7fffeff0U) {return false;}
++    uint8_t *q=cic_view(env,addr,8,MMU_DATA_LOAD);
++    return q && ldl_le_p(q)==0x782e74e0 && ldl_le_p(q+4)==0x782e7520;
++}
++static inline uint32_t cic_mix134(uint32_t s,uint32_t d,unsigned a,
++                                  uint32_t mask)
++{
++    uint32_t v=cic_mix(s,d,a);
++    return (v&~mask)|(d&mask);
++}
++static inline void cic_blend134(uint8_t *d,const uint8_t *s,uint32_t c,
++                                 unsigned n,unsigned m,unsigned weight,
++                                 bool scaled,uint32_t mask)
++{
++    /* Source/destination surfaces are disjoint. Convert Carmine to the
++     * intermediate alpha format, blend and convert back. */
++    for (unsigned x=0;x<n;x++) {
++        uint32_t dd=ldl_le_p(d+4*x);
++        uint32_t fg;
++        unsigned a;
++        if (m==1) {fg=c;a=s[x];}
++        else {
++            uint32_t t=ldl_le_p(s+4*x);
++            fg=(t>>8)|(t<<24);a=t&255;
++        }
++        if (scaled) {a=(a*weight+255)>>8;}
++        uint32_t v=cic_mix134(fg,(dd>>8)|(dd<<24),a,mask);
++        stl_le_p(d+4*x,(v<<8)|(v>>24));
++    }
++}
++/* cic-render143 */
++uint32_t HELPER(cic_tail143)(CPUSH4State *env,uint32_t m)
++{
++    uint32_t *r=env->gregs;
++    uint32_t base=r[14], ctx=r[m==1?9:10];
++    if (m!=1 && m!=2) {return 0;}
++    cic_counts134(m);
++    if (r[15]!=base || (base|ctx)&3 ||
++        base<0x4000 || base>=0x7fffe000u || ctx<0x8000000 || ctx>=0x1ffff000) {
++        return 0;
++    }
++    uint8_t *p=cic_linear134(env,base+0x100,0x124,MMU_DATA_LOAD);
++    uint8_t *o=cic_linear134(env,ctx,104,MMU_DATA_LOAD);
++    if (!p || !o) {return 0;}
++#define B134(k) ldl_le_p(p+((k)-0x100))
++#define W134(k,v) stl_le_p(p+((k)-0x100),v)
++#define O134(k) ldl_le_p(o+(k))
++    if (B134(0x10c)!=24 || B134(0x110)!=0xff000000u ||
++        B134(0x114)!=16 || B134(0x118)!=0xff0000 ||
++        B134(0x11c)!=8 || B134(0x120)!=0xff00 ||
++        B134(0x124)!=0 || B134(0x128)!=255 ||
++        B134(0x130)!=1 || B134(0x134)!=1 || B134(0x13c)!=4 ||
++        B134(0x140)!=0xcc || B134(0x144)!=0 || B134(0x148)!=0 ||
++        B134(0x14c)!=0 || B134(0x16c)!=0 || B134(0x174)!=1 || p[120]!=255 ||
++        B134(0x15c)!=ctx+20 || B134(0x164)!=4) {return 0;}
++    unsigned width,remain,sx,sy,dx,dy,stride;
++    unsigned rop=O134(64),weight=O134(68),flags=O134(16);
++    unsigned mask=(flags&0x2000)?O134(100):0,fg=O134(20);
++    uint32_t src,dst;
++    if (m==1) {
++        if (flags!=0x4008 || (rop!=0x80102 && rop!=0xc0102) ||
++            B134(0x12c)!=3 || B134(0x138)!=0 || B134(0x198)!=0 ||
++            B134(0x1b8)!=0 || B134(0x190)!=4 ||
++            B134(0x1c0)!=base+0x100 || B134(0x1c4)!=base+0x140 ||
++            r[10]!=O134(76) || !cic_ckpair134(env,B134(0x1bc))) {return 0;}
++        src=B134(0x1b4);dst=B134(0x1b0);sx=r[10];sy=r[13];
++        dx=B134(0x180);dy=B134(0x184);width=B134(0x188);
++        remain=B134(0x1ec);stride=B134(0x18c);
++    } else {
++        if (flags!=0x6008 || (rop!=0x10102 && rop!=0x50102) ||
++            r[9]!=base+0x140 || B134(0x12c)!=1 || B134(0x138)!=1 ||
++            B134(0x194)!=4 || B134(0x1a0)!=1 || B134(0x1a4) ||
++            B134(0x1a8) || B134(0x1d8) || B134(0x1dc) ||
++            B134(0x1c8)!=1 || B134(0x1e8)!=base+0x100 ||
++            !cic_ckpair134(env,B134(0x1e0)) ||
++            !cic_ckpair134(env,B134(0x1e4))) {return 0;}
++        src=B134(0x180);dst=B134(0x184);
++        sx=B134(0x188);sy=B134(0x210);
++        dx=B134(0x214);dy=B134(0x218);width=B134(0x21c);
++        remain=B134(0x220)-B134(0x19c)-1;stride=B134(0x190);
++    }
++    if (remain>=480 || width>1280 || !width || sx>=4096 || sy>=4096 ||
++        dx>=1280 || dy>=480 || width+dx>1280 || dy+remain>=480 ||
++        stride!=5120 || (src|dst)&3 || (rop&0x40000 && weight>255)) {return 0;}
++    counts134.valid[m]++;
++    uint8_t *a=cic_linear134(env,src,40,MMU_DATA_LOAD);
++    uint8_t *b=cic_linear134(env,dst,40,MMU_DATA_LOAD);
++    if (!a || !b) {return 0;}
++#define A134(k) ldl_le_p(a+(k))
++#define D134(k) ldl_le_p(b+(k))
++    uint32_t sbase=A134(12),dbase=D134(12),sw=A134(32),sh=A134(36),pitch=A134(24);
++    uint32_t scale=(m==1?1:4);
++    if (D134(28)!=0x1028079 || D134(24)!=stride ||
++        D134(32)!=1280 || D134(36)!=480 ||
++        A134(28)!=(m==1 ? 0x202802f : 0x2028079) ||
++        sw>4096 || sh>4096 || sx+width>sw || sy>=sh ||
++        pitch<sw*scale || pitch>16384 ||
++        (dbase&3) || (m==2 && ((sbase&3)||B134(0x18c)!=pitch||sy+remain>=sh)) ||
++        dbase<0x30000000U || dbase>0x4fffffffU || sbase<0x30000000U ||
++        sbase>0x4fffffffU ||
++        ((sbase<dbase+stride*480) && (dbase<sbase+pitch*sh))) {return 0;}
++    uint32_t srcaddr=sbase+sy*pitch+sx*scale,dstaddr=dbase+dy*stride+dx*4;
++    if (B134(m==1?0x160:0x1c0)!=srcaddr || B134(m==1?0x1a8:0x1bc)!=dstaddr) {return 0;}
++    if (cic_linear134(env,base+0x100,0x124,MMU_DATA_STORE)!=p) {return 0;}
++    unsigned stop=MIN(remain,MIN(96u,32768u/width));
++    unsigned count=0;
++    for (;count<stop;count++) {
++        uint8_t *sp=cic_linear134(env,srcaddr,width*scale,MMU_DATA_LOAD);
++        uint8_t *dp=cic_linear134(env,dstaddr,width*4,MMU_DATA_LOAD);
++        if (!sp || !dp || cic_linear134(env,dstaddr,width*4,MMU_DATA_STORE)!=dp) {
++            counts134.miss[m]++;break;
++        }
++        cic_blend134(dp,sp,fg,width,m,weight,(rop&0x40000)!=0,mask);
++        dstaddr+=stride;
++        srcaddr+=pitch;
++        sy++;
++        if (sy==sh) {sy=0;srcaddr=sbase+sx*scale;}
++    }
++    counts134.lines[m]++;
++    if (count) {
++        counts134.done[m]+=count;
++        counts134.pixels[m]+=width*count;
++        if (m==1) {
++            W134(0x184,dy+count);W134(0x1a8,dstaddr);
++            W134(0x1ec,remain-count);W134(0x160,srcaddr);
++            r[13]=sy;
++        } else {
++            W134(0x19c,B134(0x19c)+count);
++            W134(0x210,sy);W134(0x218,dy+count);
++            W134(0x1bc,dstaddr);W134(0x1c0,srcaddr);
++        }
++    }
++/* End of the 134 fast path. Use the same mapped regular RAM as preceding rows.
++ * On failure no state of this row is changed, so execution stays at the native
++ * SH4 row head. The outer helpers have already validated the frame, descriptors,
++ * operation and the exact Carmine callback pair. */
++    if (count!=remain) {return 0;}
++    uint32_t bs=O134(92);
++    uint32_t bd=B134(m==1 ? 0x1a4 : 0x1d4);
++    unsigned bytes=width*4;
++    if (bs<0x08000000 || bd<0x08000000 || bs>=0x1fff0000 || bd>=0x1fff0000 ||
++        ((bs|bd)&3) || B134(0x168)!=3 ||
++        (m==1 && bd!=bs) || (m==2 && (bs!=r[11] || bs+bytes>bd))) {
++        return 0;
++    }
++    uint32_t beg=bs,end=bd+bytes;
++    /* Never allow an alias with the active frame, context, color, surface
++     * descriptors or either callback table. The source/dest video allocations
++     * have already been checked to be in a different VA region. */
++#define OVER143(v,z) ((v)<end && beg<(v)+(z))
++    if (OVER143(base-68,68+0x224) || OVER143(ctx,112) ||
++        OVER143(src,40) || OVER143(dst,40) ||
++        OVER143(B134(m==1?0x1bc:0x1e0),8) ||
++        (m==2 && OVER143(B134(0x1e4),8)) || end-beg>65536) {return 0;}
++#undef OVER143
++    uint8_t *stack=cic_linear134(env,base-68,68,MMU_DATA_STORE);
++    uint8_t *from=cic_linear134(env,srcaddr,width*scale,MMU_DATA_LOAD);
++    uint8_t *to=cic_linear134(env,dstaddr,bytes,MMU_DATA_LOAD);
++    uint8_t *work=cic_linear134(env,bd,bytes,MMU_DATA_STORE);
++    uint8_t *copy=NULL;
++    if (!stack || !from || !to || !work ||
++        cic_linear134(env,dstaddr,bytes,MMU_DATA_STORE)!=to ||
++        cic_linear134(env,bd,bytes,MMU_DATA_LOAD)!=work) {return 0;}
++    if (m==2) {
++        copy=cic_linear134(env,bs,bytes,MMU_DATA_STORE);
++        if (!copy || cic_linear134(env,bs,bytes,MMU_DATA_LOAD)!=copy) {return 0;}
++    }
++    /* All probes finished. Write both temporary scanlines exactly like
++     * 0x782e7520 and 0x782e74e0, even though only the latter is displayed. */
++    uint32_t out=0;
++    unsigned alpha=0;
++    for (unsigned i=0;i<width;i++) {
++        uint32_t s=fg;
++        if (m==1) {alpha=from[i];}
++        else {
++            uint32_t raw=ldl_le_p(from+4*i);
++            s=(raw>>8)|(raw<<24);alpha=raw&255;
++            stl_le_p(copy+4*i,s);
++        }
++        if (rop&0x40000) {alpha=(alpha*weight+255)>>8;}
++        uint32_t rawd=ldl_le_p(to+4*i);
++        out=cic_mix134(s,(rawd>>8)|(rawd<<24),alpha,mask);
++        stl_le_p(work+4*i,out);
++        stl_le_p(to+4*i,(out<<8)|(out>>24));
++    }
++    /* Stack below SP reflects the final ffb_process_pixel invocation (PR,
++     * saved GPRs and locals) followed by the final Carmine callback. */
++    uint32_t next=m==1?0x7830685cu:0x78307a66u;
++    stl_le_p(stack,ctx);
++    stl_le_p(stack+4,bd+bytes-4);
++    stl_le_p(stack+8,alpha);
++    stl_le_p(stack+12,alpha);
++    stl_le_p(stack+16,0);
++    stl_le_p(stack+20,alpha);
++    stl_le_p(stack+24,(255-alpha)*alpha);
++    stl_le_p(stack+36,out);
++    stl_le_p(stack+40,m==1?0x7830677e:0x78307956);
++    stl_le_p(stack+44,base);
++    stl_le_p(stack+48,m==1?sy:width-1);
++    stl_le_p(stack+52,m==1?width-1:bs);
++    stl_le_p(stack+56,next);
++    stl_le_p(stack+60,width);
++    stl_le_p(stack+64,bd);
++    W134(0x158,bd+bytes);
++    if (m==1) {
++        W134(0x150,ctx+20);
++        W134(0x160,sx+width==sw ? sbase+sy*pitch : srcaddr+width);
++        W134(0x1c8,base+0x100);
++        r[10]=sx+width==sw?0:sx+width;
++        r[11]=width;
++    } else {
++        W134(0x150,bs+bytes);
++        W134(0x154,bs+bytes+3);
++        W134(0x1ec,base+0x100);
++        r[13]=width;
++    }
++    /* 0x782e7514 has popped PR. The caller removes its two arguments.
++     * Return exactly to that add #8,r15, before both original loop tails. */
++    r[0]=UINT32_MAX;
++    r[1]=(out<<8)|(out>>24);
++    r[2]=((out<<16)|(out>>16))>>8;
++    r[3]=dstaddr+bytes;
++    r[4]=bd+bytes;
++    r[5]=dst;
++    r[6]=dx*4;
++    r[7]=dy+count;
++    r[8]=base+0x140;
++    r[15]=base-8;
++    env->macl=(dy+count)*stride;
++    env->sr_t=1;
++    env->pr=next;
++    counts134.slow[m]++;
++    return 1;
++
++#undef A134
++#undef D134
++#undef O134
++#undef W134
++#undef B134
++}
++
++uint32_t HELPER(cic_quick)(CPUSH4State *env)
++{
++    unsigned mode;
++    if (env->pr==0x7830677e) {mode=1;}
++    else if(env->pr==0x78307956) {mode=2;}
++    else {return 0;}
++    uint32_t *r=env->gregs;
++    uint32_t base=r[14],ctx=r[mode==1 ? 9 : 10];
++    uint32_t index=r[mode==1?11:13];
++    uint32_t count,src,dst,mask,alpha,rop;
++    if (r[15]!=base || r[8]!=base+0x140 || ctx!=r[4] || r[5]!=base+0x100 || (base|ctx)&3 || index>2048 ||
++        base<0x1000 || base>=0x7ffff000 || ctx<0x1000 || ctx>=0x7ffff000) {
++        return 0;
++    }
++    uint8_t *p=cic_view(env,base+0x100,0x120,MMU_DATA_LOAD);
++    uint8_t *obj=cic_view(env,ctx,104,MMU_DATA_LOAD);
++    if (!p || !obj) {return 0;}
++#define FFB(at) ldl_le_p(p+(at))
++#define LOCAL(at) ldl_le_p(p+((at)-0x100))
++    if (FFB(12)!=24 || FFB(16)!=0xff000000u || FFB(20)!=16 ||
++        FFB(24)!=0xff0000 || FFB(28)!=8 || FFB(32)!=0xff00 ||
++        FFB(36)!=0 || FFB(40)!=255 || FFB(48)!=1 || FFB(52)!=1 ||
++        FFB(60)!=4 || FFB(64)!=0xcc || FFB(68)!=0 || FFB(72)!=0 ||
++        FFB(76)!=0 || FFB(108)!=0 || FFB(116)!=1 || p[120]!=255) {
++        return 0;
++    }
++    count=LOCAL(mode==1?0x188:0x21c);
++    if (count<=index || count>2048 || LOCAL(mode==1?0x1c8:0x1ec)!=base+0x100 ||
++        LOCAL(mode==1?0x190:0x194)!=4) {return 0;}
++    src=FFB(80);dst=FFB(88);alpha=FFB(96);
++    uint32_t flags=ldl_le_p(obj+16);
++    mask=(flags&0x2000)?ldl_le_p(obj+100):0;
++    rop=ldl_le_p(obj+64);
++    uint32_t weight=ldl_le_p(obj+68);
++    if (((rop&0x40000) && weight>255) || flags&16 || (src|dst)&3) {return 0;}
++    unsigned n=MIN(count-index,cic_page_items(dst,4));
++    if (mode==1) {
++        if (FFB(44)!=3 || FFB(56)!=0 || LOCAL(0x198) ||
++            (rop!=0x80102 && rop!=0xc0102) || src!=FFB(92)) {return 0;}
++        uint32_t table=LOCAL(0x1b4);
++        if (table<0x1000 || table>=0x7ffff000 || (table&3)) {return 0;}
++        uint8_t *info=cic_view(env,table+32,4,MMU_DATA_LOAD);
++        if (!info) {return 0;}
++        uint32_t limit=ldl_le_p(info);
++        /* Caller reloads limit after every pixel. */
++        if (dst < table+36 && dst+4*n > table+32) {return 0;}
++        if (limit<=r[10] || limit>4096) {return 0;}
++        n=MIN(n,limit-r[10]);
++        n=MIN(n,cic_page_items(alpha,1));
++    } else {
++        if (FFB(44)!=1 || FFB(56)!=1 || FFB(84)!=src+3 ||
++            FFB(100)!=4 || LOCAL(0x1c8)==0 || LOCAL(0x1a8) ||
++            (rop!=0x10102 && rop!=0x50102)) {return 0;}
++        /* libffb +0xd344 performs a load even for SRCCOPY. */
++        uint32_t pat=FFB(92);
++        if ((pat&3) || !cic_view(env,pat,4,MMU_DATA_LOAD)) {return 0;}
++        n=MIN(n,cic_page_items(src,4));
++    }
++    if (!n || dst<0x1000 || dst>=0x7ffff000 ||
++        (dst<base+0x220 && dst+4*n>base-0x100) ||
++        (dst<ctx+104 && dst+4*n>ctx)) {
++        return 0;
++    }
++    /* The original prologue and caller store to these ranges. */
++    if ((src<base+0x220 && src+(mode==1?4:n*4)>base-68) ||
++        (mode==1 && alpha<base+0x220 && alpha+n>base-68) ||
++        (ctx<base && ctx+104>base-68)) {return 0;}
++    uint8_t *sp=cic_view(env,src,mode==1?4:n*4,MMU_DATA_LOAD);
++    uint8_t *ap=mode==1?cic_view(env,alpha,n,MMU_DATA_LOAD):NULL;
++    if (!sp || (mode==1 && !ap) ||
++        !cic_view(env,dst,n*4,MMU_DATA_LOAD) ||
++        !cic_view(env,base+0x150,20,MMU_DATA_STORE)) {return 0;}
++    uint8_t *dp=cic_view(env,dst,n*4,MMU_DATA_STORE);
++    if (!dp) {return 0;}
++    if ((base&4095)<68) {return 0;}
++    uint8_t *stack=cic_view(env,base-68,68,MMU_DATA_STORE);
++    if (!stack) {return 0;}
++    uint32_t d=0,a=0,v=0,last_s=0;
++    for (unsigned i=0;i<n;i++) {
++        uint32_t s=ldl_le_p(sp+(mode==1?0:i*4));
++        last_s=s;
++        d=ldl_le_p(dp+i*4);
++        a=mode==1 ? ap[i] : (s>>24);
++        if (rop&0x40000) {
++            a=(a*weight+255)>>8;
++        }
++        v=cic_mix(s,d,a);
++        if (i+1<n) {stl_le_p(dp+i*4,(v&~mask)|(d&mask));}
++    }
++    n--;
++    stl_le_p(p+88,dst+n*4);
++    if (mode==1) {
++        stl_le_p(p+96,alpha+n);
++        r[10]+=n;r[11]+=n;
++    } else {
++        stl_le_p(p+80,src+n*4);
++        stl_le_p(p+84,src+n*4+3);
++        r[13]+=n;
++    }
++
++    /* Match the unmodified SH4 epilogue. The stacked value is the last
++     * destination pixel, not an approximate reconstructed color. */
++    uint32_t out=(v&~mask)|(d&mask);
++    stl_le_p(stack,ctx);
++    stl_le_p(stack+4,dst+n*4);
++    stl_le_p(stack+8,a);
++    stl_le_p(stack+12,a);
++    stl_le_p(stack+16,0);
++    stl_le_p(stack+20,a);
++    stl_le_p(stack+24,(255-a)*a);
++    stl_le_p(stack+36,out);
++    stl_le_p(stack+40,env->pr);
++    stl_le_p(stack+44,r[14]);
++    stl_le_p(stack+48,r[13]);
++    stl_le_p(stack+52,r[11]);
++    stl_le_p(stack+56,r[10]);
++    stl_le_p(stack+60,r[9]);
++    stl_le_p(stack+64,r[8]);
++    /* libffb +10602 BRAF, +10684 reads FFB(72), +10686 TST, +10688 BT.
++     * Snapshot at +106c0, before R0/R7 and callee-saved registers reload. */
++    r[0]=0x78313608u;
++    r[1]=0;
++    r[2]=3;
++    r[3]=a;
++    r[4]=((d>>8)&255)*(255-a);
++    r[5]=v&0xff00;
++    r[6]=ctx;
++    r[7]=(flags & 0x2000) ? out : (v & 255);
++    r[8]=base+0x100;
++    r[9]=d;
++    r[10]=last_s;
++    r[11]=v & 0xff0000;
++    r[13]=((d>>16)&255)*(255-a);
++    r[14]=r[15]=base-68;
++    env->macl=(d&255)*(255-a);
++    env->sr_t=1;
++    return 1;
++#undef LOCAL
++#undef FFB
++}
++
++/* Three recurring Carmine and HMI loops that operate entirely on private RAM.
++ * All leave the tail to the unmodified code. Never span an MMU page. */
++static void cic_rows(CPUSH4State *env, unsigned m)
++{
++    uint32_t *r=env->gregs;
++    if (m==5) {
++        unsigned count=r[0], addr=r[2];
++        if (count<4 || count>4096 || (addr&3)) {return;}
++        unsigned n=MIN(count,cic_page_items(addr,4));
++        uint8_t *dst=cic_view(env,addr,4*n,MMU_DATA_STORE);
++        if (!dst) {return;}
++        for(unsigned i=0;i<n;i++) {stl_le_p(dst+i*4,r[3]);}
++        r[0]-=n;r[2]+=4*n;
++    } else if(m==6) {
++        unsigned count=r[2], a=r[13], b=r[8]+r[5];
++        if(count<5 || count>0x100000 || !b || !a) {return;}
++        unsigned n=MIN(count-1,MIN(cic_page_items(a,1),cic_page_items(b,1)));
++        const uint8_t *src=cic_view(env,a,n,MMU_DATA_LOAD);
++        if(!src) {return;}
++        uint8_t *dst=cic_view(env,b,n,MMU_DATA_STORE);
++        if(!dst) {return;}
++        /* The decoder intentionally copies forward for repeating data. */
++        for (unsigned i=0;i<n;i++) {dst[i]=src[i];}
++        r[2]-=n;r[13]+=n;r[5]+=n;
++    } else if (m==8) {
++        uint32_t a=r[0], b=r[3];
++        if (r[4]!=0xffffff00u || (a|b)&3 || (r[6]&1)) {return;}
++        uint8_t *len=cic_view(env,r[6],2,MMU_DATA_LOAD);
++        if (!len) {return;}
++        unsigned count=lduw_le_p(len);
++        if (count>4096 || r[7]>=count || count-r[7]<4) {return;}
++        unsigned n=MIN(count-r[7]-1,MIN(cic_page_items(a,4),cic_page_items(b,4)));
++        if (b<=r[6]+1 && b+4*n>r[6]) {return;}
++        const uint8_t *src=cic_view(env,a,n*4,MMU_DATA_LOAD);
++        if(!src) {return;}
++        uint8_t *dst=cic_view(env,b,n*4,MMU_DATA_STORE);
++        if(!dst) {return;}
++        for(unsigned i=0;i<n;i++) {
++            uint32_t x=ldl_le_p(src+i*4);
++            stl_le_p(dst+i*4,(x<<8)|(x>>24));
++        }
++        r[0]+=n*4;r[3]+=n*4;r[7]+=n;
++    }
++}
++
++void HELPER(cic_pixel)(CPUSH4State *env, uint32_t mode)
++{
++    if (mode == 0xc1156001u || mode == 0xc1156002u) {
++        fprintf(stderr,"CIC156: %s at %" G_GINT64_FORMAT " us\n",
++                mode == 0xc1156002u ? "Root clamp R update from external CAN" : "Root bus update",
++                g_get_monotonic_time());
++        return;
++    }
++    /* CIC_CAD143 local per-frame timing */
++    if ((mode & 0xffffff00u) == 0xca014300u) {
++        static __thread gint64 begin, previous;
++        static __thread unsigned sample;
++        static __thread gint64 since[20];
++        static __thread struct { unsigned dt, zero, active, final, tracks, aid, lane, elapsed, phase0, phase2, phase3, gbeg, gend, stall5, yield10, miss, nap20, alpha, destX, destY, wait, waitN, event, eventN, paint, paintN, composite, compositeN, push, pushN, anim, animN, stage2, stage2N, stage3, stage3N, stage3first, stage3firstN, get, getN, set, setN, flush, flushN, lock, lockN, unlock, unlockN, dest, destN, opacity, opacityN, opacity2, opacity2N, opacity3, opacity3N, source, sourceN, listcb, listcbN; } r;
++        const gint64 now = g_get_monotonic_time();
++        const uint32_t id = mode & 255u;
++        switch (id) {
++        case 0u: /* start */
++            if (!previous || now - previous > 1000000) {
++                memset(&r, 0, sizeof(r));
++                memset(since, 0, sizeof(since));
++                previous = 0;
++            }
++            begin = now;
++            break;
++        case 1u: /* end */
++            if (!begin) { return; }
++            if (sample < 8192) {
++                fprintf(stderr, "CIC-CAD143 %u %" G_GINT64_FORMAT " %u %u"
++                        " %u %u %u %u %u %u %u %u %u %u"
++                        " %u %u %u %u %u %u %u %u %u %u"
++                        " %u %u %u %u %u %u %u %u %u %u"
++                        " %u %u %u %u %u %u %u %u %u %u"
++                        " %u %u %u %u %u %u %u %u %u %u"
++                        " %u %u %u %u %u %u %u %u %u %u"
++                        "\n", ++sample, begin,
++                        previous ? (unsigned)(begin-previous) : 0u, (unsigned)(now-begin),
++                        r.dt, r.zero, r.active, r.final, r.tracks, r.aid,
++                        r.lane, r.elapsed, r.phase0, r.phase2, r.phase3, r.gbeg,
++                        r.gend, r.stall5, r.yield10, r.miss, r.nap20, r.alpha,
++                        r.destX, r.destY, r.wait, r.waitN, r.event, r.eventN,
++                        r.paint, r.paintN, r.composite, r.compositeN, r.push, r.pushN,
++                        r.anim, r.animN, r.stage2, r.stage2N, r.stage3, r.stage3N,
++                        r.stage3first, r.stage3firstN, r.get, r.getN, r.set, r.setN,
++                        r.flush, r.flushN, r.lock, r.lockN, r.unlock, r.unlockN,
++                        r.dest, r.destN, r.opacity, r.opacityN, r.opacity2, r.opacity2N,
++                        r.opacity3, r.opacity3N, r.source, r.sourceN, r.listcb, r.listcbN);
++            }
++            previous = begin;
++            begin = 0;
++            memset(&r, 0, sizeof(r));
++            break;
++        case 2u: /* dt */
++            r.dt = env->gregs[8] <= 60000 ? env->gregs[8] : 60001;
++            break;
++        case 3u: /* track */
++            if (begin && !r.tracks++) {
++                r.aid = env->gregs[5] & 65535u;
++                r.lane = env->gregs[6] & 65535u;
++                r.elapsed = env->gregs[7] <= 60000 ? env->gregs[7] : 60001;
++            }
++            break;
++        case 4u: /* active */
++            r.active++;
++            break;
++        case 5u: /* final */
++            r.final++;
++            break;
++        case 6u: /* zero */
++            r.zero++;
++            break;
++        case 7u: /* miss */
++            r.miss++;
++            break;
++        case 8u: /* stall5 */
++            r.stall5++;
++            break;
++        case 9u: /* yield10 */
++            r.yield10++;
++            break;
++        case 10u: /* nap20 */
++            r.nap20++;
++            break;
++        case 11u: /* gbeg */
++            r.gbeg++;
++            break;
++        case 12u: /* gend */
++            r.gend++;
++            break;
++        case 13u: /* updated */
++            if (env->gregs[4] == 2) { r.phase2++; }
++            else if (env->gregs[4] == 3) { r.phase3++; }
++            else { r.phase0++; }
++            break;
++        case 14u: /* wait begin */
++            since[0] = now;
++            break;
++        case 15u: /* wait end */
++            if (since[0]) {
++                r.wait += (unsigned)(now - since[0]);
++                r.waitN++;
++                since[0] = 0;
++            }
++            break;
++        case 16u: /* event begin */
++            since[1] = now;
++            break;
++        case 17u: /* event end */
++            if (since[1]) {
++                r.event += (unsigned)(now - since[1]);
++                r.eventN++;
++                since[1] = 0;
++            }
++            break;
++        case 18u: /* paint begin */
++            since[2] = now;
++            break;
++        case 19u: /* paint end */
++            if (since[2]) {
++                r.paint += (unsigned)(now - since[2]);
++                r.paintN++;
++                since[2] = 0;
++            }
++            break;
++        case 20u: /* composite begin */
++            since[3] = now;
++            break;
++        case 21u: /* composite end */
++            if (since[3]) {
++                r.composite += (unsigned)(now - since[3]);
++                r.compositeN++;
++                since[3] = 0;
++            }
++            break;
++        case 22u: /* push begin */
++            since[4] = now;
++            break;
++        case 23u: /* push end */
++            if (since[4]) {
++                r.push += (unsigned)(now - since[4]);
++                r.pushN++;
++                since[4] = 0;
++            }
++            break;
++        case 24u: /* anim begin */
++            since[5] = now;
++            break;
++        case 25u: /* anim end */
++            if (since[5]) {
++                r.anim += (unsigned)(now - since[5]);
++                r.animN++;
++                since[5] = 0;
++            }
++            break;
++        case 26u: /* stage2 begin */
++            since[6] = now;
++            break;
++        case 27u: /* stage2 end */
++            if (since[6]) {
++                r.stage2 += (unsigned)(now - since[6]);
++                r.stage2N++;
++                since[6] = 0;
++            }
++            break;
++        case 28u: /* stage3 begin */
++            since[7] = now;
++            break;
++        case 29u: /* stage3 end */
++            if (since[7]) {
++                r.stage3 += (unsigned)(now - since[7]);
++                r.stage3N++;
++                since[7] = 0;
++            }
++            break;
++        case 30u: /* stage3first begin */
++            since[8] = now;
++            break;
++        case 31u: /* stage3first end */
++            if (since[8]) {
++                r.stage3first += (unsigned)(now - since[8]);
++                r.stage3firstN++;
++                since[8] = 0;
++            }
++            break;
++        case 32u: /* get begin */
++            since[9] = now;
++            break;
++        case 33u: /* get end */
++            if (since[9]) {
++                r.get += (unsigned)(now - since[9]);
++                r.getN++;
++                since[9] = 0;
++            }
++            break;
++        case 34u: /* set begin */
++            since[10] = now;
++            break;
++        case 35u: /* set end */
++            if (since[10]) {
++                r.set += (unsigned)(now - since[10]);
++                r.setN++;
++                since[10] = 0;
++            }
++            break;
++        case 36u: /* flush begin */
++            since[11] = now;
++            break;
++        case 37u: /* flush end */
++            if (since[11]) {
++                r.flush += (unsigned)(now - since[11]);
++                r.flushN++;
++                since[11] = 0;
++            }
++            break;
++        case 38u: /* lock begin */
++            since[12] = now;
++            break;
++        case 39u: /* lock end */
++            if (since[12]) {
++                r.lock += (unsigned)(now - since[12]);
++                r.lockN++;
++                since[12] = 0;
++            }
++            break;
++        case 40u: /* unlock begin */
++            since[13] = now;
++            break;
++        case 41u: /* unlock end */
++            if (since[13]) {
++                r.unlock += (unsigned)(now - since[13]);
++                r.unlockN++;
++                since[13] = 0;
++            }
++            break;
++        case 42u: /* dest begin */
++            since[14] = now;
++            r.destX = env->gregs[5] & 65535u;
++            r.destY = env->gregs[6] & 65535u;
++            break;
++        case 43u: /* dest end */
++            if (since[14]) {
++                r.dest += (unsigned)(now - since[14]);
++                r.destN++;
++                since[14] = 0;
++            }
++            break;
++        case 44u: /* opacity begin */
++            since[15] = now;
++            r.alpha = env->gregs[5] & 255u;
++            break;
++        case 45u: /* opacity end */
++            if (since[15]) {
++                r.opacity += (unsigned)(now - since[15]);
++                r.opacityN++;
++                since[15] = 0;
++            }
++            break;
++        case 46u: /* opacity2 begin */
++            since[16] = now;
++            r.alpha = env->gregs[5] & 255u;
++            break;
++        case 47u: /* opacity2 end */
++            if (since[16]) {
++                r.opacity2 += (unsigned)(now - since[16]);
++                r.opacity2N++;
++                since[16] = 0;
++            }
++            break;
++        case 48u: /* opacity3 begin */
++            since[17] = now;
++            r.alpha = env->gregs[5] & 255u;
++            break;
++        case 49u: /* opacity3 end */
++            if (since[17]) {
++                r.opacity3 += (unsigned)(now - since[17]);
++                r.opacity3N++;
++                since[17] = 0;
++            }
++            break;
++        case 50u: /* source begin */
++            since[18] = now;
++            break;
++        case 51u: /* source end */
++            if (since[18]) {
++                r.source += (unsigned)(now - since[18]);
++                r.sourceN++;
++                since[18] = 0;
++            }
++            break;
++        case 52u: /* listcb begin */
++            since[19] = now;
++            break;
++        case 53u: /* listcb end */
++            if (since[19]) {
++                r.listcb += (unsigned)(now - since[19]);
++                r.listcbN++;
++                since[19] = 0;
++            }
++            break;
++        default: break;
++        }
++        return;
++    }
++    if (mode==4 || mode==7) {
++        cic_span(env,mode);
++
++    } else {
++        cic_rows(env,mode);
++    }
++}
++

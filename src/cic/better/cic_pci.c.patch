@@ -1,0 +1,485 @@
+--- a/hw/sh4/cic_pci.c
++++ b/hw/sh4/cic_pci.c
+@@ -175,6 +175,9 @@
+     uint8_t tx[IPC_MAXLEN + 8];
+     int txn;
+     bool ioc_up;
++    int64_t terminal156_ms;
++    bool terminal156_active;
++    int64_t terminal156_ready_ms;
+     QEMUTimer *t_txdone, *t_ioc, *t_ch2, *t_late;
+     IpcFrame late[8];                    /* respostas da IOC com atraso (EEPROM etc.) */
+     int late_n;
+@@ -225,6 +228,7 @@
+  * (bits 0-3 MOST, bit 4 CAN), [4]=Ethernet da IOC (1/2), [5]=tensão bruta, [6]=evento (0 = nenhum), [7]=parâmetro do evento.
+  */
+ volatile int cic_ioc_volt;
++extern int cic_f02_ready156;
+ 
+ static void ipc_ch2_tick(void *o)
+ {
+@@ -234,6 +238,32 @@
+     }
+     if (getenv("CIC_IOC3")) {
+         f[5] = strtoul(getenv("CIC_IOC3"), NULL, 0);         /* estado externo (MOST/CAN) */
++    }
++    /* The ECE150 board has no external vehicle gateway. Once QNX has
++     * settled, announce the simulated F02's external CAN once on IOC ch2.
++     * The original manual overrides and wakeup reason retain precedence. */
++    if (!getenv("CIC_IOC3") && f[3] == 6) {
++        const char *klr = getenv("CIC_F02_TERMINAL");
++        if ((!klr || !strcmp(klr, "1")) && !getenv("CIC_PARKED") && getenv("CIC_FRAME")) {
++            int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
++            if (!ipc.terminal156_ms) {
++                ipc.terminal156_ms = now + 75000;
++            }
++            /* An overloaded host may still be booting after the normal
++             * 75 s window. Allow HMI registration and the native boot
++             * sequence to settle before the single CAN-up transition. */
++            if (!ipc.terminal156_ready_ms && qatomic_read(&cic_f02_ready156)) {
++                ipc.terminal156_ready_ms = now + 30000;
++            }
++            if (ipc.terminal156_ready_ms && now >= ipc.terminal156_ms &&
++                now >= ipc.terminal156_ready_ms) {
++                f[5] |= 0x10;
++                if (!ipc.terminal156_active) {
++                    ipc.terminal156_active = true;
++                    fprintf(stderr, "CIC156: external CAN high on IOC Ch2 at %" PRId64 " ms\n", now);
++                }
++            }
++        }
+     }
+     if (cic_ioc_volt > 0) {
+         f[7] = cic_ioc_volt > 255 ? 255 : cic_ioc_volt;     /* tensão da bateria (0,1 V), ajustada em tempo de execução ("v <décimos>" no CIC_INPUT) */
+@@ -404,6 +434,7 @@
+ }
+ 
+ static uint8_t mlb_idx_v;
++uint8_t cic_mlb_idx_set(uint8_t v);
+ uint8_t cic_mlb_idx_set(uint8_t v) { mlb_idx_v = v; return v; }
+ 
+ static uint32_t fpga_special(CicPciMem *s, hwaddr a, bool *hit)
+@@ -460,7 +491,6 @@
+     }
+     if ((a & ~3ULL) == 0x8001c) {
+         s->regs[a >> 2] = v;
+-        extern uint8_t cic_mlb_idx_set(uint8_t);
+         cic_mlb_idx_set(v & 3);
+     }
+     if (size == 4) { s->regs[a >> 2] = v; return; }
+@@ -587,6 +617,314 @@
+ static uint32_t cfb[CFB_W * CFB_H];
+ static uint32_t cfb_seq;
+ 
++/* WGL compute compositor for the existing Carmine 32bit display surfaces.
++ * No host onscreen window, no synthetic frames. The renderer owns the HGLRC. */
++#ifndef CIC_WGL143
++#define CIC_WGL143
++#include <windows.h>
++#include <GL/glcorearb.h>
++#include <stdint.h>
++#include <stdbool.h>
++#include <string.h>
++#include <stdio.h>
++#define GPU143_W 1280
++#define GPU143_H 480
++#define GPU143_N (GPU143_W * GPU143_H)
++#define GPU143_FRAME (GPU143_N * 3)
++#define GPU143_FUNCS(X) \
++ X(PFNGLGETSTRINGPROC,GetString) \
++ X(PFNGLGETERRORPROC,GetError) \
++ X(PFNGLCREATESHADERPROC,CreateShader) \
++ X(PFNGLSHADERSOURCEPROC,ShaderSource) \
++ X(PFNGLCOMPILESHADERPROC,CompileShader) \
++ X(PFNGLGETSHADERIVPROC,GetShaderiv) \
++ X(PFNGLGETSHADERINFOLOGPROC,GetShaderInfoLog) \
++ X(PFNGLDELETESHADERPROC,DeleteShader) \
++ X(PFNGLCREATEPROGRAMPROC,CreateProgram) \
++ X(PFNGLATTACHSHADERPROC,AttachShader) \
++ X(PFNGLLINKPROGRAMPROC,LinkProgram) \
++ X(PFNGLGETPROGRAMIVPROC,GetProgramiv) \
++ X(PFNGLGETPROGRAMINFOLOGPROC,GetProgramInfoLog) \
++ X(PFNGLUSEPROGRAMPROC,UseProgram) \
++ X(PFNGLDELETEPROGRAMPROC,DeleteProgram) \
++ X(PFNGLGENBUFFERSPROC,GenBuffers) \
++ X(PFNGLBINDBUFFERBASEPROC,BindBufferBase) \
++ X(PFNGLBINDBUFFERPROC,BindBuffer) \
++ X(PFNGLBUFFERDATAPROC,BufferData) \
++ X(PFNGLBUFFERSUBDATAPROC,BufferSubData) \
++ X(PFNGLGETBUFFERSUBDATAPROC,GetBufferSubData) \
++ X(PFNGLDELETEBUFFERSPROC,DeleteBuffers) \
++ X(PFNGLUNIFORM1UIPROC,Uniform1ui) \
++ X(PFNGLDISPATCHCOMPUTEPROC,DispatchCompute) \
++ X(PFNGLMEMORYBARRIERPROC,MemoryBarrier)
++typedef struct CicGpu143 {
++    HWND wnd;
++    HDC dc;
++    HGLRC rc;
++    HMODULE gl;
++    HGLRC (WINAPI *create)(HDC);
++    BOOL (WINAPI *current)(HDC,HGLRC);
++    BOOL (WINAPI *destroy)(HGLRC);
++    PROC (WINAPI *load)(LPCSTR);
++#define GPU143_FIELD(type,name) type name;
++    GPU143_FUNCS(GPU143_FIELD)
++#undef GPU143_FIELD
++    GLuint program,buffers[2];
++    char card[256];
++} CicGpu143;
++/* Native Carmine stores little endian RRGGBBAA words, white clear key only.
++ * Vector width 4 lets a complete RGB frame be transported in uint32 words,
++ * without quantization, filtering, or floating point conversion. */
++static const char kernel143[]=
++"#version 430 core\n"
++"layout(local_size_x=128) in;\n"
++"layout(std430, binding=0) readonly buffer Inputs {uvec4 px[];};\n"
++"layout(std430, binding=1) writeonly buffer Output {uint dst[];};\n"
++"layout(location=0) uniform uint layers;\n"
++"void main(){\n"
++" uint i=gl_GlobalInvocationID.x;\n"
++" uvec4 c=uvec4(0u);\n"
++" for(uint l=0u;l<layers;l++){\n"
++"   uvec4 q=px[l*153600u+i];\n"
++"   uvec4 mask=uvec4(notEqual(q,uvec4(0xffffff00u)))*0xffffffffu; c=(c&~mask)|(q&mask);\n"
++" }\n"
++" uvec4 r=c>>24u,g=(c>>16u)&255u,b=(c>>8u)&255u;\n"
++" dst[3u*i  ]=r.x|(g.x<<8u)|(b.x<<16u)|(r.y<<24u);\n"
++" dst[3u*i+1u]=g.y|(b.y<<8u)|(r.z<<16u)|(g.z<<24u);\n"
++" dst[3u*i+2u]=b.z|(r.w<<8u)|(g.w<<16u)|(b.w<<24u);\n"
++"}\n";
++static void close_gpu143(CicGpu143 *g)
++{
++    if (g->rc) {
++        if (g->buffers[0]) {g->DeleteBuffers(2,g->buffers);}
++        if (g->program) {g->DeleteProgram(g->program);}
++        g->current(NULL,NULL);
++        g->destroy(g->rc);
++    }
++    if (g->dc) {ReleaseDC(g->wnd,g->dc);}
++    if (g->wnd) {DestroyWindow(g->wnd);}
++    if (g->gl) {FreeLibrary(g->gl);}
++    memset(g,0,sizeof(*g));
++}
++static bool open_gpu143(CicGpu143 *g)
++{
++    memset(g,0,sizeof(*g));
++    const wchar_t *cls=L"IDEmu-CIC-Compositor-143";
++    WNDCLASSW wc={0};
++    wc.style=CS_OWNDC;wc.lpfnWndProc=DefWindowProcW;
++    wc.hInstance=GetModuleHandleW(NULL);wc.lpszClassName=cls;
++    if (!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) {return false;}
++    g->gl=LoadLibraryExW(L"opengl32.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
++    if (!g->gl) {return false;}
++    g->create=(void*)GetProcAddress(g->gl,"wglCreateContext");
++    g->current=(void*)GetProcAddress(g->gl,"wglMakeCurrent");
++    g->destroy=(void*)GetProcAddress(g->gl,"wglDeleteContext");
++    g->load=(void*)GetProcAddress(g->gl,"wglGetProcAddress");
++    if (!g->create || !g->current || !g->destroy || !g->load) {return false;}
++    g->wnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls,L"",WS_POPUP,
++        0,0,1,1,NULL,NULL,wc.hInstance,NULL);
++    if (!g->wnd || !(g->dc=GetDC(g->wnd))) {return false;}
++    PIXELFORMATDESCRIPTOR d={0},seen={0};
++    d.nSize=sizeof(d);d.nVersion=1;d.dwFlags=PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL;
++    d.iPixelType=PFD_TYPE_RGBA;d.cColorBits=32;d.iLayerType=PFD_MAIN_PLANE;
++    int idx=ChoosePixelFormat(g->dc,&d);
++    if (!idx || !DescribePixelFormat(g->dc,idx,sizeof(seen),&seen) ||
++        (seen.dwFlags & PFD_GENERIC_FORMAT) || !SetPixelFormat(g->dc,idx,&seen)) {
++        return false;
++    }
++    g->rc=g->create(g->dc);
++    if (!g->rc || !g->current(g->dc,g->rc)) {return false;}
++#define GPU143_GET(type,name) do { \
++    PROC p=g->load("gl"#name); \
++    if ((uintptr_t)p<4 || (uintptr_t)p==UINTPTR_MAX) {p=(PROC)GetProcAddress(g->gl,"gl"#name);} \
++    if (!p) {fprintf(stderr,"CIC-GL missing gl%s\n",#name);return false;} \
++    g->name=(type)(void*)p; \
++} while(0);
++    GPU143_FUNCS(GPU143_GET)
++#undef GPU143_GET
++    const char *r=(const char*)g->GetString(GL_RENDERER);
++    const char *s=(const char*)g->GetString(GL_VERSION);
++    if (!r || !s || strstr(r,"llvmpipe") || strstr(r,"SwiftShader") || strstr(r,"GDI Generic")) {
++        return false;
++    }
++    snprintf(g->card,sizeof(g->card),"GL_VERSION=%s RENDERER=%s",s,r);
++    GLint ok=0;
++    const char *src=kernel143;
++    char msg[1024]={0};
++    GLuint shader=g->CreateShader(GL_COMPUTE_SHADER);
++    g->ShaderSource(shader,1,&src,NULL);g->CompileShader(shader);
++    g->GetShaderiv(shader,GL_COMPILE_STATUS,&ok);
++    if (!ok) {g->GetShaderInfoLog(shader,sizeof(msg),NULL,msg);fprintf(stderr,"CIC-GL shader %s\n",msg);return false;}
++    g->program=g->CreateProgram();g->AttachShader(g->program,shader);
++    g->LinkProgram(g->program);g->DeleteShader(shader);
++    g->GetProgramiv(g->program,GL_LINK_STATUS,&ok);
++    if (!ok) {g->GetProgramInfoLog(g->program,sizeof(msg),NULL,msg);fprintf(stderr,"CIC-GL program %s\n",msg);return false;}
++    g->UseProgram(g->program);g->GenBuffers(2,g->buffers);
++    for (unsigned i=0;i<2;i++) {
++        g->BindBuffer(GL_SHADER_STORAGE_BUFFER,g->buffers[i]);
++        g->BufferData(GL_SHADER_STORAGE_BUFFER,i?GPU143_FRAME:6*GPU143_N*4,NULL,i?GL_STREAM_READ:GL_STREAM_DRAW);
++        g->BindBufferBase(GL_SHADER_STORAGE_BUFFER,i,g->buffers[i]);
++    }
++    return g->GetError()==GL_NO_ERROR;
++}
++static bool run_gpu143(CicGpu143 *g,const uint32_t *in,unsigned layers,uint8_t *result)
++{
++    if (layers>6) {return false;}
++    g->BindBuffer(GL_SHADER_STORAGE_BUFFER,g->buffers[0]);
++    if (layers) {g->BufferSubData(GL_SHADER_STORAGE_BUFFER,0,layers*GPU143_N*4,in);}
++    g->Uniform1ui(0,layers);
++    g->DispatchCompute(GPU143_N/(4*128),1,1);
++    g->MemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
++    g->BindBuffer(GL_SHADER_STORAGE_BUFFER,g->buffers[1]);
++    g->GetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,GPU143_FRAME,result);
++    return g->GetError()==GL_NO_ERROR;
++}
++static void ref_gpu143(const uint32_t *in,unsigned layers,uint8_t *out)
++{
++    for (unsigned i=0;i<GPU143_N;i++) {
++        uint32_t value=0;
++        for (unsigned k=0;k<layers;k++) {
++            uint32_t q=in[k*GPU143_N+i];
++            if (q!=0xffffff00u) {value=q;}
++        }
++        out[3*i]=value>>24;out[3*i+1]=value>>16;out[3*i+2]=value>>8;
++    }
++}
++#endif
++
++/* Single-producer compositor. The guest thread only snapshots active VRAM.
++ * GL and host frame publication are owned by a single private worker. */
++static uint8_t *frame_map;
++typedef struct CicStaging143 {
++    int64_t at,elapsed;
++    unsigned layers;
++    uint32_t pixels[6*GPU143_N];
++} CicStaging143;
++static struct {
++    CicStaging143 slots[3];
++    uint8_t raw[GPU143_FRAME],baseline[GPU143_FRAME];
++    HANDLE ready;
++    unsigned head,tail,stall,source,published;
++    int64_t pending;
++    bool enabled;
++} gpu143;
++static void publish143(const uint8_t *rgb)
++{
++    uint32_t prior=qatomic_read(&gpu143.published);
++    if (prior && memcmp(frame_map+32,rgb,GPU143_FRAME)==0) {return;}
++    uint32_t n=prior+1;
++    if (!n) {n=1;}
++    /* New readers use the sequence pair, older readers use the end word. */
++    stl_le_p(frame_map+16,n);
++    smp_wmb();
++    memcpy(frame_map+32,rgb,GPU143_FRAME);
++    stl_le_p(frame_map+8,GPU143_W);stl_le_p(frame_map+12,GPU143_H);
++    smp_wmb();
++    stl_le_p(frame_map+4,n);
++    if (!prior) {smp_wmb();stl_le_p(frame_map,0x52464449);}
++    qatomic_store_release(&gpu143.published,n);
++}
++static gpointer gl_worker143(gpointer ignored)
++{
++    CicGpu143 gl;
++    bool hardware=open_gpu143(&gl);
++    uint32_t verified=0,bad=0,processed=0;
++    const char *where=getenv("CIC_FRAME");
++    char *info=g_strdup_printf("%s.gpu",where);
++    FILE *fp=fopen(info,"wb");
++    g_free(info);
++    fprintf(stderr,"CIC-GL %s\n",hardware?gl.card:"software fallback");
++    if (fp) {
++        fprintf(fp,"%s\n# time_us queued layers copy_us queue_us render_us publish_us submitted seq checked bad retries gpu\n",hardware?gl.card:"software fallback");
++        fflush(fp);
++    }
++    if (!hardware) {close_gpu143(&gl);}
++    for (;;) {
++        unsigned r=qatomic_read(&gpu143.tail);
++        if (r==qatomic_load_acquire(&gpu143.head)) {
++            MsgWaitForMultipleObjects(1,&gpu143.ready,FALSE,INFINITE,QS_ALLINPUT);
++            MSG msg;
++            while (PeekMessageW(&msg,NULL,0,0,PM_REMOVE)) {TranslateMessage(&msg);DispatchMessageW(&msg);}
++            continue;
++        }
++        CicStaging143 *job=&gpu143.slots[r%3];
++        int64_t began=g_get_monotonic_time();
++        if (hardware && !run_gpu143(&gl,job->pixels,job->layers,gpu143.raw)) {
++            close_gpu143(&gl);
++            hardware=false;
++            fprintf(stderr,"CIC-GL driver failed, original RGB conversion active\n");
++        }
++        int64_t rendered=g_get_monotonic_time();
++        if (!hardware) {
++            ref_gpu143(job->pixels,job->layers,gpu143.raw);
++        } else if (verified<16 || (processed&511)==0) {
++            ref_gpu143(job->pixels,job->layers,gpu143.baseline);
++            if (memcmp(gpu143.raw,gpu143.baseline,GPU143_FRAME)) {
++                memcpy(gpu143.raw,gpu143.baseline,GPU143_FRAME);
++                close_gpu143(&gl);hardware=false;bad++;
++                fprintf(stderr,"CIC-GL color check failed, original RGB conversion active\n");
++            } else {verified++;}
++        }
++        publish143(gpu143.raw);
++        processed++;
++        unsigned seq=qatomic_read(&gpu143.published);
++        if (fp && (processed<8192 || (processed%128)==0)) {
++            int64_t finish=g_get_monotonic_time();
++            fprintf(fp,"%" PRId64 " %u %u %" PRId64 " %" PRId64 " %" PRId64 " %" PRId64 " %u %u %u %u %u %u\n",
++                job->at,qatomic_read(&gpu143.head)-r,job->layers,job->elapsed,
++                began-job->at-job->elapsed,rendered-began,finish-rendered,
++                processed,seq,verified,bad,qatomic_read(&gpu143.stall),(unsigned)hardware);
++            if (processed<64 || (processed%16)==0) {fflush(fp);}
++        }
++        qatomic_store_release(&gpu143.tail,r+1);
++    }
++    return NULL;
++}
++static void start143(void)
++{
++    if (!getenv("CIC_FRAME") || getenv("CIC_NO_GL") || gpu143.enabled) {return;}
++    gpu143.ready=CreateEventW(NULL,FALSE,FALSE,NULL);
++    if (gpu143.ready) {
++        GThread *th=g_thread_try_new("CIC-GL",gl_worker143,NULL,NULL);
++        if (!th) {CloseHandle(gpu143.ready);return;}
++        g_thread_unref(th);
++        gpu143.enabled=true;
++    }
++}
++static void stage143(CicPciMem *s,const uint32_t *cfg)
++{
++    unsigned w=qatomic_read(&gpu143.head);
++    if (w-qatomic_load_acquire(&gpu143.tail)>=3) {
++        qatomic_inc(&gpu143.stall);
++        gpu143.pending=1;
++        return;
++    }
++    gpu143.pending=0;
++    CicStaging143 *job=&gpu143.slots[w%3];
++    job->at=g_get_monotonic_time();job->layers=0;
++    for (unsigned n=0;n<6;n++) {
++        uint32_t ext=cfg[n*3],mode=cfg[n*3+1],base=cfg[n*3+2];
++        unsigned pitch=((mode>>16)&0xfff)*64, h=MIN((mode&0xfff)+1,GPU143_H);
++        if (!(ext&0x80000000U) || !pitch || !base ||
++            base+(uint64_t)pitch*h>0x8000000) {continue;}
++        uint32_t *out=&job->pixels[GPU143_N*job->layers++];
++        if (pitch==GPU143_W*4 && h==GPU143_H) {
++            memcpy(out,s->vram+base,GPU143_N*4);
++        } else {
++            unsigned width=MIN(GPU143_W,pitch/4);
++            for (unsigned y=0;y<GPU143_H;y++) {
++                unsigned m=y<h?width:0;
++                if (m) {memcpy(out,s->vram+base+(size_t)y*pitch,m*4);}
++                for (unsigned x=m;x<GPU143_W;x++) {out[x]=0xffffff00u;}
++                out+=GPU143_W;
++            }
++        }
++    }
++    job->elapsed=g_get_monotonic_time()-job->at;
++    qatomic_store_release(&gpu143.head,w+1);
++    SetEvent(gpu143.ready);
++}
++
+ static void carmine_compose(CicPciMem *s)
+ {
+     static const uint32_t mode_reg[6] = { 0x20, 0x30, 0x40, 0x58, 0x70, 0x88 };
+@@ -619,7 +957,9 @@
+     } else {
+         dirty = true;
+     }
+-    if (!dirty) {
++    if (!dirty && !gpu143.pending) {return;}
++    if (gpu143.enabled) {
++        stage143(s,cfg);
+         return;
+     }
+     memset(cfb, 0, sizeof(cfb));
+@@ -657,6 +997,7 @@
+ {
+     CicPciMem *s = opaque;
+     static uint32_t shown = ~0u;
++    if (gpu143.enabled) {return true;}
+     DisplaySurface *ds = qemu_console_surface(s->con);
+     if (surface_width(ds) != CFB_W || surface_height(ds) != CFB_H) {
+         qemu_console_resize(s->con, CFB_W, CFB_H);
+@@ -677,27 +1018,36 @@
+     return true;
+ }
+ 
+-/* arquivo de quadros do IDEmu (CIC_FRAME): no máximo ~30 quadros/s, só quando a imagem muda */
++/* arquivo de quadros do IDEmu (CIC_FRAME): no máximo ~60 quadros/s, só quando a imagem muda */
+ static QEMUTimer *frame_timer;
+-static uint8_t *frame_map;
+ static void carmine_frame_tick(void *o)
+ {
+     CicPciMem *s = o;
+     static uint32_t written = ~0u, out_seq;
+     carmine_compose(s);
+-    if (frame_map && written != cfb_seq) {
++    if (gpu143.enabled) {out_seq=qatomic_load_acquire(&gpu143.published);}
++    if (frame_map && !gpu143.enabled && written != cfb_seq) {
+         written = cfb_seq;
+-        uint8_t *p = frame_map + 32;
++        /* Produce RGB completely before publishing. No duplicate traffic
++         * when off-screen layers or unused alpha channels change. */
++        static uint8_t scratch[CFB_W * CFB_H * 3];
++        uint8_t *p = scratch;
+         for (size_t i = 0; i < CFB_W * CFB_H; i++) {
+             uint32_t v = cfb[i];
+             p[0] = v >> 16; p[1] = v >> 8; p[2] = v;
+             p += 3;
+         }
+-        uint32_t hdr[4] = { 0x52464449, ++out_seq, CFB_W, CFB_H };
+-        smp_wmb();
+-        memcpy(frame_map, hdr, sizeof(hdr));
+-    }
+-    timer_mod(frame_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 33);
++        if (!out_seq || memcmp(frame_map+32, scratch, sizeof(scratch))) {
++            uint32_t hdr[4] = {0x52464449, ++out_seq, CFB_W, CFB_H};
++            /* +16 records the begin sequence; +4 publishes the completed sequence. */
++            stl_le_p(frame_map+16,out_seq);
++            smp_wmb();
++            memcpy(frame_map+32, scratch, sizeof(scratch));
++            smp_wmb();
++            memcpy(frame_map, hdr, sizeof(hdr));
++        }
++    }
++    timer_mod(frame_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 8);
+ }
+ 
+ #ifdef _WIN32
+@@ -760,6 +1110,7 @@
+         return;
+     }
+ #endif
++    start143();
+     frame_timer = timer_new_ms(QEMU_CLOCK_REALTIME, carmine_frame_tick, s);
+     timer_mod(frame_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 100);
+ }
+@@ -771,7 +1122,7 @@
+     CicPciMem *s = o;
+     s->regs[0x400000 >> 2] |= 0x4;                   /* vsync do display principal (~60 Hz) */
+     carmine_irq_update(s);
+-    timer_mod(carmine_vsync_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
++    timer_mod(carmine_vsync_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 120);
+ }
+ 
+ /* diagnóstico: CIC_VRAM_TRACE=1 troca a VRAM por uma região de E/S que registra as primeiras escritas da CPU */
+@@ -812,7 +1163,7 @@
+ {
+     CicPciMem *s = CIC_PCIMEM(d);
+     carmine_vsync_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, carmine_vsync_tick, s);
+-    timer_mod(carmine_vsync_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 60);
++    timer_mod(carmine_vsync_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / 120);
+     s->regs = g_malloc0(0x1000000);
+     /* o devg-carmine usa BAR2 = memória de vídeo e BAR3 = registradores (6 MB mapeados) */
+     if (getenv("CIC_VRAM_TRACE")) {
+@@ -842,6 +1193,9 @@
+     ipc.rxh = ipc.rxt = ipc.rxc = 0;
+     ipc.rdpos = 0; ipc.txn = 0; ipc.late_n = 0;
+     ipc.ioc_up = false;
++    ipc.terminal156_ms = 0;
++    ipc.terminal156_ready_ms = 0;
++    ipc.terminal156_active = false;
+     if (ipc.dev) {
+         pci_set_irq(PCI_DEVICE(ipc.dev), 0);
+     }

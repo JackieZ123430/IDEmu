@@ -34,7 +34,10 @@ if [[ ! -f build.ninja ]]; then
     --disable-tools \
     --disable-guest-agent \
     --disable-rust \
-    --disable-install-blobs
+    --disable-install-blobs \
+    --disable-debug-info --disable-fdt \
+    --extra-cflags="-O3 -fno-strict-aliasing" \
+    -Db_ndebug=false -Dqom_cast_debug=false
 fi
 # build.sh (re)aplica os patches (idempotente), roda `ninja qemu-system-sh4.exe` e copia para bin/
 CIC_QEMU=$SRC CIC_BUILD=$BUILD bash "$ROOT/src/cic/build.sh"

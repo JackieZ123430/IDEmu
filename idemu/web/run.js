@@ -43,12 +43,25 @@
     root.appendChild(h('div', { class: 'page wide run-page' }, bar, boot, errBox, grid, dispSize));
 
     /* ---------- entrada (fila serializada para manter a ordem) ---------- */
-    let q = Promise.resolve();
+    let q = Promise.resolve(), queuedTurn = null;
+    const isCic = () => R.status?.kind === 'cic' || IDE.envById(environment)?.kind === 'cic';
     function send(path, body) {
       const st = R.status && R.status.state;
       if (st && st !== 'running') { toast(st === 'booting' ? 'Aguarde: o sistema ainda está iniciando.' : 'O emulador não está em execução.', 'info'); return; }
       const target = scoped(path);
-      q = q.then(() => api(target, { body }).catch((e) => { toastErr(e); }));
+      // A direction reversal, tilt or key is a barrier. Merge only unsent
+      // same-direction turns for this CIC and stay within VirtualZBE's limit.
+      const turn = isCic() && path === '/api/input/rotor';
+      if (turn && queuedTurn && queuedTurn.delta * body.delta > 0 &&
+          Math.abs(queuedTurn.delta + body.delta) <= 20) {
+        queuedTurn.delta += body.delta;
+        return;
+      }
+      queuedTurn = turn ? body : null;
+      q = q.then(() => {
+        if (queuedTurn === body) queuedTurn = null;
+        return api(target, { body }).catch((e) => { if (!dead()) toastErr(e); });
+      });
     }
     let rotorPend = 0, rotorT = null;
     function flushRotor() { clearTimeout(rotorT); rotorT = null; const d = rotorPend; rotorPend = 0; if (d) send('/api/input/rotor', { delta: d }); }
@@ -56,6 +69,15 @@
     const sendTilt = (dir) => { flushRotor(); send('/api/input/tilt', { dir }); };
     function sendRotor(n) {
       if (!n) return;
+      if (isCic()) {
+        if (!Number.isSafeInteger(n)) return;
+        while (n) {
+          const delta = Math.max(-20, Math.min(20, n));
+          send('/api/input/rotor', { delta });
+          n -= delta;
+        }
+        return;
+      }
       rotorPend += n;
       if (rotorT) return;
       rotorT = setTimeout(flushRotor, 35);
@@ -64,9 +86,21 @@
     let pressed = false;
     function pressDown() { if (!pressed) { pressed = true; sendKey(8, 1); } }
     function pressUp() { if (pressed) { pressed = false; sendKey(8, 0); } }
+    let wheelAcc = 0, lastWheel = 0;
     dispWrap.addEventListener('wheel', (event) => {
       if (!R.haveImage || !event.deltaY) return;
       event.preventDefault();
+      if (isCic()) {
+        const now = performance.now();
+        const dy = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 120 : 1);
+        if (now - lastWheel > 180 || wheelAcc * dy < 0) wheelAcc = 0;
+        lastWheel = now;
+        if (Math.abs(dy) >= 50) { wheelAcc = 0; rotorStep(Math.sign(dy)); return; }
+        wheelAcc += dy;
+        const steps = Math.trunc(wheelAcc / 40);
+        if (steps) { wheelAcc -= steps * 40; rotorStep(steps); }
+        return;
+      }
       rotorStep(Math.sign(event.deltaY));
     }, { passive: false });
 
@@ -78,7 +112,7 @@
     }
     let touch = null;
     dispWrap.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !R.haveImage) return;
+      if (isCic() || e.button !== 0 || !R.haveImage) return;
       const p = dispCoords(e); touch = p;
       dispWrap.setPointerCapture(e.pointerId); e.preventDefault();
       const wr = dispWrap.getBoundingClientRect();
@@ -131,6 +165,10 @@
     document.addEventListener('keydown', onKeyDown); document.addEventListener('keyup', onKeyUp);
     const onBlur = () => { heldKeys.forEach((k) => { if (k === 'Enter' || k === ' ') pressUp(); else { const c = KEYMAP[k]; if (c) { sendKey(c, 0); } } }); heldKeys.clear(); };
     window.addEventListener('blur', onBlur);
+    function onVisibility() {
+      if (document.hidden && isCic()) { onBlur(); pressUp(); wheelAcc = 0; }
+    }
+    document.addEventListener('visibilitychange', onVisibility);
 
     /* ---------- parar ---------- */
     stopBtn.addEventListener('click', async () => {
@@ -186,6 +224,10 @@
         bootEl.textContent = IDE.t('Decorrido: {t}.', { t: IDE.fmtDur(s.uptime_s) });
       }
       if (s.error) { errBox.className = 'note danger'; IDE.clear(errBox); IDE.add(errBox, ic('alert', 16), h('span', null, s.error)); } else errBox.className = 'note danger hidden';
+      if (s.kind === 'cic' && (s.cic_rotary_warning || s.cic_hmi_shutdown)) {
+        barState.textContent = IDE.t(s.cic_hmi_shutdown
+          ? 'CIC desligado · último quadro' : 'Aguardando o controlador iDrive');
+      }
       grid.classList.toggle('inactive', s.state === 'stopped');
       // overlay do display
       if (s.state === 'stopped') { R.haveImage = false; img.style.display = 'none'; R.lastSeq = -1; setOverlay('off', 'Nenhum ambiente em execução', 'Inicie um ambiente na tela Ambientes.'); }
@@ -274,6 +316,7 @@
     return {
       unmount() {
         R.dead = true; stopLoop(); offState();
+        document.removeEventListener('visibilitychange', onVisibility);
         document.removeEventListener('keydown', onKeyDown); document.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', onBlur);
         onBlur();
       },

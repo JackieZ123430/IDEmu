@@ -144,6 +144,11 @@ s = s.replace("        case 0x80: /* Erase */\n        case 0x90: /* Autoselect 
               "        case 0xC0: /* cic: PPB */\n            pfl->cmd = 0xC0; pfl->wcycle = 0; pfl->ppb_exit = 0;\n            return;\n        case 0x80: /* Erase */\n        case 0x90: /* Autoselect */\n        case 0xA0: /* Program */\n            pfl->cmd = cmd;\n            trace_pflash_write_start(pfl->name, cmd);\n            break;", 1)
 open(p, 'w', encoding='utf-8', newline='').write(s)
 EOP
+# Windows x64 uses the additional Carmine/WGL and SH-4 fast paths.
+# Run after the common patches, including when preparing the tree for configure.
+if [ "$EXE" = ".exe" ] && [ "${CIC_BETTER:-1}" != 0 ]; then
+    "$PY" "$H/better/apply.py" "$Q"
+fi
 # CIC_PATCH_ONLY=1: só aplica os patches na árvore (o build-sh4-windows.sh precisa deles antes do configure)
 [ -n "${CIC_PATCH_ONLY:-}" ] && exit 0
 cd "$B" && ninja qemu-system-sh4$EXE

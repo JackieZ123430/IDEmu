@@ -1,0 +1,45 @@
+--- a/util/main-loop.c
++++ b/util/main-loop.c
+@@ -462,4 +462,35 @@
+ }
+ 
++/* This is only reached by the native Windows QEMU main loop. The SH4 TMU
++ * drives QNX at sub-ms deadlines. Rounding up to the next millisecond can
++ * merge multiple TMU expirations into a single pending IRQ. Add a waitable
++ * high-resolution timer to the existing poll set (no spin and no changes
++ * to the Windows machine-wide timer resolution). */
++static int cic_win_wait(GPollFD *fds, guint count, guint capacity, int64_t timeout_ns)
++{
++    static HANDLE timer;
++    static bool initialized;
++    if (!initialized) {
++        initialized=true;
++        if (getenv("CIC_FRAME")) {
++            timer=CreateWaitableTimerExW(NULL,NULL,0x00000002u,
++                                         TIMER_MODIFY_STATE | SYNCHRONIZE);
++        }
++    }
++    if (timer && timeout_ns>0 && timeout_ns<=20*SCALE_MS &&
++        count<capacity && count+2<MAXIMUM_WAIT_OBJECTS) {
++        LARGE_INTEGER deadline;
++        deadline.QuadPart=-((timeout_ns+99)/100);
++        if (SetWaitableTimer(timer,&deadline,0,NULL,NULL,FALSE)) {
++            fds[count].fd=(DWORD_PTR)timer;
++            fds[count].events=G_IO_IN;
++            fds[count].revents=0;
++            int n=g_poll(fds,count+1,qemu_timeout_ns_to_ms(timeout_ns)+1);
++            return n>0 && fds[count].revents?n-1:n;
++        }
++    }
++    return qemu_poll_ns(fds,count,timeout_ns);
++}
++
+ static int os_host_main_loop_wait(int64_t timeout)
+ {
+@@ -524,5 +555,5 @@
+     replay_mutex_unlock();
+ 
+-    g_poll_ret = qemu_poll_ns(poll_fds, n_poll_fds + w->num, poll_timeout_ns);
++    g_poll_ret = cic_win_wait(poll_fds, n_poll_fds + w->num, ARRAY_SIZE(poll_fds), poll_timeout_ns);
+ 
+     replay_mutex_lock();

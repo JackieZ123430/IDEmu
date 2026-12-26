@@ -1,0 +1,12 @@
+--- a/target/sh4/helper.h
++++ b/target/sh4/helper.h
+@@ -41,3 +41,9 @@
+ DEF_HELPER_FLAGS_2(ftrc_DT, TCG_CALL_NO_WG, i32, env, f64)
+ DEF_HELPER_3(fipr, void, env, i32, i32)
+ DEF_HELPER_2(ftrv, void, env, i32)
++
++DEF_HELPER_2(cic_pixel, void, env, i32)
++
++DEF_HELPER_1(cic_quick, i32, env)
++
++DEF_HELPER_2(cic_tail143, i32, env, i32)

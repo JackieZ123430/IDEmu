@@ -1,0 +1,301 @@
+--- a/target/sh4/helper.c
++++ b/target/sh4/helper.c
+@@ -57,6 +57,90 @@
+ 
+ #else /* !CONFIG_USER_ONLY */
+ 
++/* Fused execution of the CIC SH4 fast refill sequence.  Keep the normal CPU
++ * exception entry, ASID, original guest PTE and QEMU permission checks. */
++static uint8_t *cic_bank;
++static size_t cic_bank_len;
++void cic_bind_bank(uint8_t *bank, size_t size);
++void cic_bind_bank(uint8_t *bank, size_t size)
++{
++    cic_bank=bank;
++    cic_bank_len=size;
++}
++
++static inline const uint8_t *cic_direct(uint32_t a)
++{
++    if (a<0x80000000u || a>=0xc0000000u || (a&3)) { return NULL; }
++    uint32_t off=(a&0x1fffffffu)-0x08000000u;
++    return off<=cic_bank_len-4?cic_bank+off:NULL;
++}
++static inline bool cic_fast_vector(CPUSH4State *env)
++{
++    uint32_t fault=env->tea;
++    if (!cic_bank || cic_bank_len<0x9500 || env->vbr!=0x88009000u ||
++        fault>=0x80000000u || (env->ssr&(1u<<SR_RB))) {
++        return false;
++    }
++    const uint8_t *vec=cic_bank+0x9400;
++    /* Code and PC-relative operands, including the rte delay slot.
++     * Different builds and page faults follow the regular exception path. */
++    if (ldq_le_p(vec+0)!=UINT64_C(0x66235213e0ead118) ||
++        ldq_le_p(vec+8)!=UINT64_C(0x002e42085012420d) ||
++        ldq_le_p(vec+16)!=UINT64_C(0x226989112008d215) ||
++        ldq_le_p(vec+24)!=UINT64_C(0x002e4209d6144219) ||
++        ldq_le_p(vec+32)!=UINT64_C(0x5613d213890a2608) ||
++        ldq_le_p(vec+40)!=UINT64_C(0x0038110189093622) ||
++        ldq_le_p(vec+48)!=UINT64_C(0x002b000900090009) ||
++        lduw_le_p(vec+56)!=0x0009 ||
++        ldq_le_p(vec+96)!=UINT64_C(0xff00000000090009) ||
++        ldq_le_p(vec+104)!=UINT64_C(0x00000100003ff000) ||
++        ldq_le_p(vec+112)!=UINT64_C(0xd000000088049160)) {
++        return false;
++    }
++    const uint8_t *l1=cic_direct(env->ttb+((fault>>22)<<2));
++    if (!l1) {return false;}
++    uint32_t tab=ldl_le_p(l1);
++    if (!tab || (tab&3)) {return false;}
++    const uint8_t *l2=cic_direct(tab+((fault&0x3ff000)>>10));
++    if (!l2) {return false;}
++    uint32_t entry=ldl_le_p(l2);
++    if (!(entry&0x100)) {return false;}
++    env->gregs[16]=entry;
++    env->gregs[17]=0xff000000u;
++    env->gregs[18]=0xd0000000u;
++    env->gregs[22]=fault;
++    env->ptel=entry;
++    cpu_load_tlb(env);
++    cpu_write_sr(env,env->ssr);
++    env->pc=env->spc;
++    return true;
++}
++
++
++/* Keep a software TLB entry through a *replacement* only if QNX still
++ * describes this same 4K page in the same address space. Hardware TLB
++ * updates, ASID, MMU control and explicit invalidations still flush it. */
++static inline bool cic_keep_page(CPUSH4State *env,const tlb_t *entry)
++{
++    uint32_t a=entry->vpn<<10;
++    if (!entry->v || entry->size!=4096 || !(entry->pr&2) ||
++        entry->asid!=(env->pteh&255) || a>=0x80000000u ||
++        !cic_bank || env->vbr!=0x88009000u || !(env->mmucr&MMUCR_AT)) {
++        return false;
++    }
++    const uint8_t *p=cic_direct(env->ttb+((a>>22)<<2));
++    if (!p) {return false;}
++    uint32_t tab=ldl_le_p(p);
++    if (!tab || (tab&3)) {return false;}
++    p=cic_direct(tab+((a&0x3ff000)>>10));
++    if (!p) {return false;}
++    uint32_t e=ldl_le_p(p);
++    return cpu_ptel_v(e) && cpu_ptel_ppn(e)==entry->ppn &&
++           cpu_ptel_sz(e)==entry->sz && cpu_ptel_pr(e)==entry->pr &&
++           cpu_ptel_d(e)==entry->d && cpu_ptel_sh(e)==entry->sh &&
++           cpu_ptel_wt(e)==entry->wt && cpu_ptel_c(e)==entry->c;
++}
++
+ void superh_cpu_do_interrupt(CPUState *cs)
+ {
+     CPUSH4State *env = cpu_env(cs);
+@@ -170,7 +254,9 @@
+             break;
+         case 0x040:
+         case 0x060:
+-            env->pc = env->vbr + 0x400;
++            if (!cic_fast_vector(env)) {
++                env->pc = env->vbr + 0x400;
++            }
+             break;
+         case 0x160:
+             env->spc += 2; /* special case for TRAPA */
+@@ -242,6 +328,64 @@
+ /* Find the corresponding entry in the right TLB
+    Return entry, MMU_DTLB_MISS or MMU_DTLB_MULTIPLE
+ */
++/* cic134: original range checks */
++/*
++ * SH-4 UTLB lookup for the Windows CIC build, without a shadow or retained
++ * address translations. Test groups of 8 virtual address ranges. Check the
++ * original entry, validity, ASID and duplicate matches before returning.
++ * x86-64-v3 is the existing compiler target. Leave the original path in place
++ * for all other layouts/platforms, the ITLB and out-of-range addresses.
++ */
++#if defined(__AVX2__) && defined(__x86_64__)
++#include <immintrin.h>
++static inline uint32_t cic134_possible_8(const tlb_t *p, uint32_t address)
++{
++    /* 4x interleaved { vpn, ppn, size, other }. Each 128-bit half is
++     * shuffled independently; mask bits correspond to entries 0,2,4,6,1,3,5,7. */
++    __m256 a = _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i *)(p + 0)));
++    __m256 b = _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i *)(p + 2)));
++    __m256 c = _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i *)(p + 4)));
++    __m256 d = _mm256_castsi256_ps(_mm256_loadu_si256((const __m256i *)(p + 6)));
++    __m256 ab = _mm256_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0));
++    __m256 cd = _mm256_shuffle_ps(c, d, _MM_SHUFFLE(2, 0, 2, 0));
++    __m256i vpn = _mm256_castps_si256(_mm256_shuffle_ps(ab, cd, _MM_SHUFFLE(2, 0, 2, 0)));
++    __m256i size = _mm256_castps_si256(_mm256_shuffle_ps(ab, cd, _MM_SHUFFLE(3, 1, 3, 1)));
++    __m256i limit = _mm256_add_epi32(size, _mm256_set1_epi32(-1));
++    __m256i start = _mm256_andnot_si256(limit, _mm256_slli_epi32(vpn, 10));
++    __m256i delta = _mm256_sub_epi32(_mm256_set1_epi32(address), start);
++    __m256i test = _mm256_cmpeq_epi32(_mm256_min_epu32(delta, limit), delta);
++    return (uint32_t)_mm256_movemask_ps(_mm256_castsi256_ps(test));
++}
++
++static int cic134_utlb(tlb_t *entries, uint32_t address, uint8_t asid, int use_asid)
++{
++    int match = MMU_DTLB_MISS;
++    for (unsigned base = 0; base < UTLB_SIZE; base += 8) {
++        uint32_t bits = cic134_possible_8(entries + base, address);
++        while (bits) {
++            unsigned bit = __builtin_ctz(bits);
++            unsigned i = base + ((bit & 3) << 1) + (bit >> 2);
++            const tlb_t *p = entries + i;
++            bits &= bits - 1;
++            if (!p->v || (!p->sh && use_asid && p->asid != asid)) {
++                continue;
++            }
++            /* The range filter is sufficient for SH-4 page sizes. Verify
++             * as in QEMU even for unusual memory-mapped slot contents. */
++            vaddr start = (p->vpn << 10) & ~(p->size - 1);
++            vaddr end = start + p->size - 1;
++            if (address >= start && address <= end) {
++                if (match != MMU_DTLB_MISS) {
++                    return MMU_DTLB_MULTIPLE;
++                }
++                match = i;
++            }
++        }
++    }
++    return match;
++}
++#endif
++
+ static int find_tlb_entry(CPUSH4State *env, vaddr address,
+                           tlb_t * entries, uint8_t nbtlb, int use_asid)
+ {
+@@ -251,6 +395,14 @@
+     int i;
+ 
+     asid = env->pteh & 0xff;
++#if defined(__AVX2__) && defined(__x86_64__)
++    if (nbtlb == UTLB_SIZE && sizeof(tlb_t) == 16 && UTLB_SIZE == 64 &&
++        offsetof(tlb_t, vpn) == 0 && offsetof(tlb_t, size) == 8 &&
++        address <= UINT32_MAX && cic_bank && env->vbr == 0x88009000u &&
++        entries[7].size && entries[31].size && entries[55].size) {
++        return cic134_utlb(entries, (uint32_t)address, asid, use_asid);
++    }
++#endif
+ 
+     for (i = 0; i < nbtlb; i++) {
+         if (!entries[i].v)
+@@ -268,6 +420,57 @@
+     return match;
+ }
+ 
++
++bool cic_fill135(CPUSH4State *env, uint32_t fault, MMUAccessType access_type);
++bool cic_fill135(CPUSH4State *env, uint32_t fault, MMUAccessType access_type)
++{
++    if (!cic_bank || cic_bank_len<0x9500 || env->vbr!=0x88009000u ||
++        fault<0x30000000u || fault>=0x50000000u ||
++        (access_type!=MMU_DATA_LOAD && access_type!=MMU_DATA_STORE) ||
++        !(env->mmucr & MMUCR_AT) || !cic_sr_user(env,access_type) ||
++        (env->sr & (1u<<SR_RB)) ||
++        find_tlb_entry(env,fault,env->utlb,UTLB_SIZE,1)!=MMU_DTLB_MISS) {
++        return false;
++    }
++    const uint8_t *vec=cic_bank+0x9400;
++    /* Code and PC-relative operands, including the rte delay slot.
++     * Different builds and page faults follow the regular exception path. */
++    if (ldq_le_p(vec+0)!=UINT64_C(0x66235213e0ead118) ||
++        ldq_le_p(vec+8)!=UINT64_C(0x002e42085012420d) ||
++        ldq_le_p(vec+16)!=UINT64_C(0x226989112008d215) ||
++        ldq_le_p(vec+24)!=UINT64_C(0x002e4209d6144219) ||
++        ldq_le_p(vec+32)!=UINT64_C(0x5613d213890a2608) ||
++        ldq_le_p(vec+40)!=UINT64_C(0x0038110189093622) ||
++        ldq_le_p(vec+48)!=UINT64_C(0x002b000900090009) ||
++        lduw_le_p(vec+56)!=0x0009 ||
++        ldq_le_p(vec+96)!=UINT64_C(0xff00000000090009) ||
++        ldq_le_p(vec+104)!=UINT64_C(0x00000100003ff000) ||
++        ldq_le_p(vec+112)!=UINT64_C(0xd000000088049160)) {
++        return false;
++    }
++    const uint8_t *l1=cic_direct(env->ttb+((fault>>22)<<2));
++    if (!l1) {return false;}
++    uint32_t tab=ldl_le_p(l1);
++    if (!tab || (tab&3)) {return false;}
++    const uint8_t *l2=cic_direct(tab+((fault&0x3ff000)>>10));
++    if (!l2) {return false;}
++    uint32_t entry=ldl_le_p(l2);
++    if (!(entry&0x100)) {return false;}
++
++    if (!cpu_ptel_v(entry) || cpu_ptel_sz(entry)!=1 || !(cpu_ptel_pr(entry)&2) ||
++        (access_type==MMU_DATA_STORE &&
++         (!(cpu_ptel_pr(entry)&1) || !cpu_ptel_d(entry)))) {
++        return false;
++    }
++    /* Only a guest TLB miss gets a refill. Keep the exact ASID and PTE;
++     * caller still requires a successful QEMU probe with the same access. */
++    env->pteh=(env->pteh&PTEH_ASID_MASK)|(fault&PTEH_VPN_MASK);
++    env->tea=fault;
++    env->ptel=entry;
++    cpu_load_tlb(env);
++    return true;
++}
++
+ static void increment_urc(CPUSH4State * env)
+ {
+     uint8_t urb, urc;
+@@ -291,7 +494,7 @@
+     tlb_t * ientry;
+     itlb = itlb_replacement(env);
+     ientry = &env->itlb[itlb];
+-    if (ientry->v) {
++    if (ientry->v && !cic_keep_page(env,ientry)) {
+         tlb_flush_page(env_cpu(env), ientry->vpn << 10);
+     }
+     *ientry = env->utlb[utlb];
+@@ -461,7 +664,7 @@
+     int n = cpu_mmucr_urc(env->mmucr);
+     tlb_t * entry = &env->utlb[n];
+ 
+-    if (entry->v) {
++    if (entry->v && !cic_keep_page(env,entry)) {
+         /* Overwriting valid entry in utlb. */
+         vaddr address = entry->vpn << 10;
+         tlb_flush_page(cs, address);
+@@ -531,6 +734,7 @@
+ void cpu_sh4_write_mmaped_itlb_addr(CPUSH4State *s, hwaddr addr,
+                                     uint32_t mem_value)
+ {
++    if (cic_bank) {tlb_flush(env_cpu(s));}
+     uint32_t vpn = (mem_value & 0xfffffc00) >> 10;
+     uint8_t v = (uint8_t)((mem_value & 0x00000100) >> 8);
+     uint8_t asid = (uint8_t)(mem_value & 0x000000ff);
+@@ -573,6 +777,7 @@
+ void cpu_sh4_write_mmaped_itlb_data(CPUSH4State *s, hwaddr addr,
+                                     uint32_t mem_value)
+ {
++    if (cic_bank) {tlb_flush(env_cpu(s));}
+     int array = (addr & 0x00800000) >> 23;
+     int index = (addr & 0x00000300) >> 8;
+     tlb_t * entry = &s->itlb[index];
+@@ -614,6 +819,7 @@
+ void cpu_sh4_write_mmaped_utlb_addr(CPUSH4State *s, hwaddr addr,
+                                     uint32_t mem_value)
+ {
++    if (cic_bank) {tlb_flush(env_cpu(s));}
+     int associate = addr & 0x0000080;
+     uint32_t vpn = (mem_value & 0xfffffc00) >> 10;
+     uint8_t d = (uint8_t)((mem_value & 0x00000200) >> 9);
+@@ -666,7 +872,7 @@
+             }
+         }
+ 
+-        if (needs_tlb_flush) {
++        if (needs_tlb_flush || (cic_bank && !v)) {
+             tlb_flush_page(env_cpu(s), vpn << 10);
+         }
+     } else {
+@@ -717,6 +923,7 @@
+ void cpu_sh4_write_mmaped_utlb_data(CPUSH4State *s, hwaddr addr,
+                                     uint32_t mem_value)
+ {
++    if (cic_bank) {tlb_flush(env_cpu(s));}
+     int array = (addr & 0x00800000) >> 23;
+     int index = (addr & 0x00003f00) >> 8;
+     tlb_t * entry = &s->utlb[index];

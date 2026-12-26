@@ -1,0 +1,685 @@
+--- a/hw/sh4/cic.c
++++ b/hw/sh4/cic.c
+@@ -112,9 +112,14 @@
+         }
+         env->pteh = v; return;
+     case 0x04: env->ptel = v; return;
+-    case 0x08: env->ttb = v; return;
++    case 0x08:
++        if (env->ttb != v) {tlb_flush(CPU(cic.cpu));}
++        env->ttb = v; return;
+     case 0x0c: env->tea = v; return;
+     case 0x10:
++        if ((v ^ env->mmucr)&(MMUCR_AT|MMUCR_SV)) {
++            tlb_flush(CPU(cic.cpu));
++        }
+         if (v & MMUCR_TI) {
+             cpu_sh4_invalidate_tlb(env);
+         }
+@@ -186,6 +191,33 @@
+ #define TEL_Q 256
+ typedef struct Tel { uint16_t len; uint8_t d[TEL_MAX]; } Tel;
+ static Tel telq[TEL_Q], tel_cur;
++/* Keep the ordinary 512-byte queue and all vehicle logic unchanged.
++ * Larger, validated 24.0c / USB list and cover Result telegrams own a separate buffer.
++ * The 03A6 HMI receives complete telegrams in its 65536-byte MTP buffer. */
++#define CIC_ART_MAX154 16384
++static uint8_t *art_queue154[TEL_Q], *art_cur154;
++static inline const uint8_t *cic_bytes154(void)
++{
++    return art_cur154 ? art_cur154 : tel_cur.d;
++}
++
++static bool cic_art154(const uint8_t *d, unsigned n)
++{
++    if (n <= TEL_MAX || n > CIC_ART_MAX154 || lduw_be_p(d) != n ||
++        d[2] != 2 || lduw_be_p(d + 6) != 0x240c || d[10] != 0x0d) {
++        return false;
++    }
++    switch (lduw_be_p(d + 8)) {
++    case 0x4a1: /* token u16, first u32, count u16 */
++        return lduw_be_p(d + 18) >= 1 && lduw_be_p(d + 18) <= 30;
++    case 0x4a4: /* token u16, current u32, offset s16, count u16 */
++        return lduw_be_p(d + 20) >= 1 && lduw_be_p(d + 20) <= 30;
++    case 0x4a9: /* RetrieveCoverArt.Result, raw tail length */
++        return ldl_be_p(d + 25) == n - 29;
++    default:
++        return false;
++    }
++}
+ static unsigned telq_r, telq_w;
+ static QemuMutex tel_lock;
+ static uint32_t hc_this, hc_buf;
+@@ -243,6 +275,8 @@
+ static void cic_input_line(char *s)
+ {
+     Tel t = { 0 };
++    g_autofree uint8_t *wide = NULL;
++    uint8_t *dst = t.d;
+     if (s[0] == 'v' && s[1] == ' ') {                  /* "v <décimos de volt>": tensão da bateria na IOC (canal 2) */
+         cic_ioc_volt = (int)strtol(s + 2, NULL, 10);
+         qemu_log_mask(LOG_UNIMP, "cic: tensão da bateria %d,%d V\n", cic_ioc_volt / 10, cic_ioc_volt % 10);
+@@ -254,7 +288,7 @@
+     if (s[0] != 't' || s[1] != ' ') {
+         return;
+     }
+-    for (s += 2; *s && t.len < TEL_MAX; ) {
++    for (s += 2; *s; ) {
+         if (*s == ' ') {
+             s++;
+             continue;
+@@ -263,15 +297,24 @@
+         if (h < 0 || l < 0) {
+             return;
+         }
+-        t.d[t.len++] = h << 4 | l;
++        if (t.len >= CIC_ART_MAX154) {
++            return;
++        }
++        if (t.len == TEL_MAX) {
++            wide = g_malloc(CIC_ART_MAX154);
++            dst = memcpy(wide, t.d, TEL_MAX);
++        }
++        dst[t.len++] = h << 4 | l;
+         s += 2;
+     }
+-    if (t.len < 4) {
++    if (t.len < 4 || (wide && !cic_art154(wide, t.len))) {
+         return;
+     }
+     qemu_mutex_lock(&tel_lock);
+     if (telq_w - telq_r < TEL_Q) {
+-        telq[telq_w++ % TEL_Q] = t;
++        unsigned slot = telq_w++ % TEL_Q;
++        telq[slot] = t;
++        art_queue154[slot] = g_steal_pointer(&wide);
+     }
+     qemu_mutex_unlock(&tel_lock);
+     if (in_dbg) {
+@@ -282,7 +325,7 @@
+ #ifndef _WIN32
+ static void cic_input_read(void *opaque)
+ {
+-    char b[4096], *save = NULL;
++    char b[8 + CIC_ART_MAX154 * 2], *save = NULL;
+     ssize_t n = recv(in_fd, b, sizeof(b) - 1, 0);
+     if (n <= 0) {
+         return;
+@@ -297,7 +340,7 @@
+ static void *cic_input_thread(void *opaque)
+ {
+     for (;;) {
+-        char b[4096], *save = NULL;
++        char b[8 + CIC_ART_MAX154 * 2], *save = NULL;
+         int n = recv(in_fd, b, sizeof(b) - 1, 0);
+         if (n < 0) {
+             int e = WSAGetLastError();
+@@ -339,6 +382,511 @@
+         sendto(out_fd, line, n, MSG_DONTWAIT, (struct sockaddr *)&out_addr, sizeof(out_addr));
+     }
+ #endif
++}
++
++/* Local virtual MOST peripherals, active only on the configured CIC High board.
++ * No external interfaces or I/O. Guest input and audio/display data paths stay intact. */
++static bool vehicle_active138;
++static bool vehicle_bt138 = true;
++static uint8_t vehicle_bt_bits[2] = {0,2};
++
++static int64_t vehicle_first;
++static int vehicle_boot_stage;
++
++static void vehicle_read138(uint16_t id,uint16_t f);
++static bool vehicle_clock138;
++static int64_t vehicle_due138;
++static uint16_t vehicle_windows138[16];
++static unsigned vehicle_head138;
++static const uint16_t devices138[] = {
++    0x2202,0x0500,0xe000,0x1001,0x2000,0x3200,0x4201,0x4301,0x4400,0x4401,
++    0x8200,0xab01,0xc001,0xc900,0xd301,0xd401,0xe100,0xe201,0xeb00,0xeb01,
++    0x5200,0xda01,0xcd01,0xcd03,0x5000,0x5101,0x5400,0xed01,
++    0x4001,0x3102,0x3201,0x2401,0x1502,0x1503,0xbe01,0xe701,0xe702,0xe703,
++    0xe704,0xe706,0xcf01,0xdb01,0xdc01,0xdf01
++};
++/* Every caller of put138, boot and tick owns tel_lock. Keep input headroom. */
++static void put138(uint16_t id,uint16_t f,uint8_t op,const uint8_t *data,unsigned size)
++{
++    if (telq_w-telq_r>=TEL_Q-24 || size>TEL_MAX-12) {return;}
++    Tel *t=&telq[telq_w++%TEL_Q];
++    uint8_t *d=t->d;
++    t->len=12+size;
++    d[0]=t->len>>8;d[1]=t->len;d[2]=2;d[3]=0;d[4]=1;d[5]=2;
++    d[6]=id>>8;d[7]=id;d[8]=f>>8;d[9]=f;d[10]=op;d[11]=1;
++    if (size) {memcpy(d+12,data,size);}
++}
++/* GUEST SIMULATION ONLY. Zero-speed desktop sample for CIC, no external I/O.
++ * Include after put138(). The caller holds tel_lock on every entry.
++ * All status packets are generated on reads, subscriptions or supported writes.
++ * See vehicle135.json for OEM RX handler offsets and field boundaries. */
++static const uint8_t veh135_defaults[2][11] = {
++    {0,0,2,0,1,1,1,1,2,0,1},
++    {0,0,2,1,2,2,2,2,1,0,2}
++};
++static uint8_t veh135_m[2][11] = {
++    {0,0,2,0,1,1,1,1,2,0,1},
++    {0,0,2,1,2,2,2,2,1,0,2}
++};
++/* 0xC73 reports the current mode. Opening an ECO or SPORT settings menu
++ * selects the 0xC79 config record, and does not switch the driving mode. */
++static uint8_t veh135_dynamic[4] = {0,1,1,1};
++static uint8_t veh135_config[6] = {0,1,1,1,100,0x0f};
++static uint8_t veh135_wheel[5] = {1,125,125,125,125};
++static uint8_t veh135_scale[8] = {1,1,0,0,1,44,1,244};
++static uint8_t veh135_engine[2] = {0,0};
++static uint8_t veh135_watch[9] = {0,0,17,0,3,1,3,59,1};
++static uint8_t veh135_selection[2] = {1,0};
++
++static bool vehicle135_read(uint16_t id,uint16_t f)
++{
++#define SEND135(...) do { \
++        const uint8_t b135[] = { __VA_ARGS__ }; \
++        put138(id,f,12,b135,sizeof(b135)); \
++        return true; \
++    } while (0)
++#define BUF135(a) do { put138(id,f,12,(a),sizeof(a)); return true; } while (0)
++    if (id==0x0500) {
++        switch (f) {
++        case 0x210: SEND135(1);
++        case 0x220: SEND135(0,0,1,1,0,0,0,0);
++        case 0x221: case 0x621: SEND135(0,0);
++        case 0x224: SEND135(0,0,1,1,1,0);
++        case 0x228: SEND135(3);
++        case 0x22b: SEND135(2);
++        case 0x22c: SEND135(0);
++        case 0xc6f: SEND135(0);
++        case 0xc72:
++            put138(id,f,12,veh135_m[0],sizeof(veh135_m[0]));
++            BUF135(veh135_m[1]);
++        case 0xc73: BUF135(veh135_dynamic);
++        case 0xc74: put138(id,f,12,veh135_config,4); return true;
++        case 0xc77: BUF135(veh135_wheel);
++        case 0xc79: BUF135(veh135_config);
++        case 0xc7a: BUF135(veh135_scale);
++        case 0xc7b: BUF135(veh135_engine);
++        }
++    } else if (id==0xe000) {
++        switch (f) {
++        case 0x504: SEND135(0,0,0,0,0,0,0);
++        case 0x506: BUF135(veh135_watch);
++        case 0x509: SEND135(0,0,0,0,0,0,0,0,0,0,0,0);
++        case 0x511: SEND135(0,0,0,0,0,0,0,0,0);
++        case 0x512: SEND135(0,0,0,50,0,0,0,1,244);
++        case 0x513: SEND135(0,0,0,0,0,0,0,0,0,0);
++        case 0x516: SEND135(0);
++        case 0x543: SEND135(0,0,0,0,0,0,0,0,0,0);
++        case 0x702: BUF135(veh135_selection);
++        case 0xc10: SEND135(0,0);
++        }
++    }
++#undef BUF135
++#undef SEND135
++    return false;
++}
++
++static bool vehicle135_write(uint16_t id,uint16_t f,unsigned op,
++                             const uint8_t *v,unsigned n)
++{
++    if (op!=0 && op!=2) {return false;}
++    if (id==0x0500 && f==0xc72 && n==10) {
++        static const uint8_t target[9] = {2,0,4,5,6,7,8,0,10};
++        static const uint8_t maxval[9] = {3,15,3,3,3,3,2,0,2};
++        unsigned slot=v[1];
++        /* A 10-byte Set is never an 11-byte status. 0860378e, 0860621c. */
++        if (slot==15 && (v[9]==1 || v[9]==7)) {
++            for (unsigned i=0;i<9;i++) {
++                if (i!=1 && v[i]!=0) {return false;}
++            }
++            return vehicle135_read(id,f);
++        }
++        if (slot>1 || (v[9]!=1 && v[9]!=4)) {return false;}
++        for (unsigned i=0;i<9;i++) {
++            if (v[i]>maxval[i]) {return false;}
++        }
++        if (v[9]==4) {
++            memcpy(veh135_m[slot],veh135_defaults[slot],sizeof(veh135_m[slot]));
++        } else {
++            for (unsigned i=0;i<9;i++) {
++                if (target[i]!=0 && v[i]!=0) {veh135_m[slot][target[i]]=v[i];}
++            }
++        }
++        put138(id,f,12,veh135_m[slot],sizeof(veh135_m[slot]));
++        return true;
++    }
++    if (id==0x0500 && ((f==0xc79 && n==6) || (f==0xc74 && n==4))) {
++        for (unsigned i=0;i<4;i++) {
++            if (v[i]>15) {return false;}
++        }
++        memcpy(veh135_config,v,n);
++        return vehicle135_read(id,f);
++    }
++    if (id==0xe000 && f==0x702 && n==2) {
++        memcpy(veh135_selection,v,n);
++        return vehicle135_read(id,f);
++    }
++    if (id==0xe000 && f==0x506 && n==9 && v[8]<=3) {
++        memcpy(veh135_watch,v,n);
++        return vehicle135_read(id,f);
++    }
++    return false;
++}
++
++/* Virtual instrument only. Receive the OEM record all/row and field selectors.
++ * Called by the existing CIC input path while tel_lock is owned. No host I/O. */
++#define CIC150_MAX_ROWS 100
++#define CIC150_TITLE 123
++#define CIC150_BODY (TEL_MAX - 12)
++typedef struct InstrumentRow150 {
++    uint16_t id;
++    uint8_t title[CIC150_TITLE];
++    uint8_t tlen, kind, color;
++} InstrumentRow150;
++typedef struct InstrumentTable150 {
++    unsigned count;
++    bool set;
++    InstrumentRow150 row[CIC150_MAX_ROWS];
++} InstrumentTable150;
++static InstrumentTable150 cct150, stage150;
++static Tel cc_cards150[CIC150_MAX_ROWS];
++static unsigned cc_text150(const uint8_t *s,unsigned avail)
++{
++    if (avail<3 || s[0]!=0) {return 0;}
++    for (unsigned i=1;i+1<avail;i+=2) {
++        if (!s[i] && !s[i+1]) {return i+2;}
++    }
++    return 0;
++}
++static bool cc_col150(InstrumentRow150 *r,unsigned field,const uint8_t **v,unsigned *length)
++{
++    const uint8_t *p=*v;
++    unsigned n=*length;
++    if (field>4) {return false;}
++    if (!field || field==1) {
++        if (n<2) {return false;}
++        uint16_t id=lduw_be_p(p);
++        if (!r->tlen || id!=r->id) {
++            *r=(InstrumentRow150){.id=id,.tlen=3,.color=2};
++        }
++        p+=2;n-=2;
++    }
++    if (!field || field==2) {
++        unsigned size=cc_text150(p,n);
++        if (!size || size>sizeof(r->title)) {return false;}
++        r->tlen=size;
++        memcpy(r->title,p,size);
++        p+=size;n-=size;
++    }
++    if (!field || field==3) {
++        if (!n || *p>2) {return false;}
++        r->kind=*p++;n--;
++    }
++    if (!field || field==4) {
++        if (!n || *p>5) {return false;}
++        r->color=*p++;n--;
++    }
++    *v=p;*length=n;
++    return true;
++}
++static void cc_ingest150(const uint8_t *p,unsigned n)
++{
++    if (n<2) {return;}
++    unsigned ix=p[0],field=p[1];
++    p+=2;n-=2;
++    if (field>4 || ix>cct150.count || ix>CIC150_MAX_ROWS) {return;}
++    stage150=cct150;
++    if (ix) {
++        if (!cc_col150(&stage150.row[ix-1],field,&p,&n) || n) {return;}
++    } else {
++        unsigned count=0;
++        while (n) {
++            if (count>=CIC150_MAX_ROWS ||
++                !cc_col150(&stage150.row[count],field,&p,&n)) {return;}
++            count++;
++        }
++        stage150.count=count;
++    }
++    for (unsigned i=0;i<stage150.count;i++) {
++        if (i>=cct150.count ||
++            memcmp(&cct150.row[i],&stage150.row[i],sizeof(InstrumentRow150))) {
++            cc_cards150[i].len=0;
++        }
++    }
++    stage150.set=true;
++    cct150=stage150;
++}
++static int cc_find150(uint16_t id)
++{
++    for (unsigned j=0;j<cct150.count;j++) {
++        if (cct150.row[j].id==id) {return (int)j;}
++    }
++    return -1;
++}
++static unsigned cc_write150(const InstrumentRow150 *r,uint8_t *out)
++{
++    stw_be_p(out,r->id);
++    memcpy(out+2,r->title,r->tlen);
++    out[2+r->tlen]=r->kind;
++    out[3+r->tlen]=r->color;
++    return 4+r->tlen;
++}
++static bool cc_read150(uint16_t id,uint16_t f)
++{
++    if (id!=0xe000 || f!=0x204 || !cct150.set) {return false;}
++    uint8_t body[CIC150_BODY]={0};
++    unsigned size=2;
++    for (unsigned i=0;i<cct150.count;i++) {size+=4+cct150.row[i].tlen;}
++    if (size<=sizeof(body)) {
++        unsigned pos=2;
++        for (unsigned i=0;i<cct150.count;i++) {
++            pos+=cc_write150(&cct150.row[i],body+pos);
++        }
++        put138(id,f,12,body,pos);
++    } else if (telq_w-telq_r+1+cct150.count<=TEL_Q-24) {
++        /* The full ID column establishes the row count, then each slot can
++         * receive all its original fields independent of string length. */
++        body[1]=1;
++        for (unsigned i=0;i<cct150.count;i++) {stw_be_p(body+2+2*i,cct150.row[i].id);}
++        put138(id,f,12,body,2+2*cct150.count);
++        for (unsigned i=0;i<cct150.count;i++) {
++            body[0]=i+1;body[1]=0;
++            unsigned z=cc_write150(&cct150.row[i],body+2);
++            put138(id,f,12,body,z+2);
++        }
++    }
++    return true;
++}
++static void vehicle_input145(void)
++{
++    const uint8_t *p=tel_cur.d;
++    if (!vehicle_active138 || tel_cur.len<12 || tel_cur.len>TEL_MAX ||
++        lduw_be_p(p)!=tel_cur.len || p[2]!=2 || p[10]!=12 || p[11]!=1) {return;}
++    unsigned id=lduw_be_p(p+6), f=lduw_be_p(p+8), n=tel_cur.len-12;
++    const uint8_t *v=p+12;
++    if (id==0x0500 && f==0xc73 && n==sizeof(veh135_dynamic) &&
++        v[0]>=1 && v[0]<=7) {
++        memcpy(veh135_dynamic,v,n);
++    }
++    if (id!=0xe000 || n<2) {return;}
++    if (f==0x204) {cc_ingest150(v,n);return;}
++    if (f==0x200 && n>=16 && !lduw_be_p(v) && v[2]==1) {
++        int slot=cc_find150(lduw_be_p(v+3));
++        if (slot<0) {return;}
++        unsigned head=cc_text150(v+8,n-8);
++        if (!head || head>n-13) {return;}
++        unsigned tail=cc_text150(v+8+head,n-8-head);
++        if (tail && head+tail+10==n) {cc_cards150[slot]=tel_cur;}
++    }
++}
++static bool vehicle_detail145(uint16_t id,uint16_t f,unsigned op,const uint8_t *v,unsigned n)
++{
++    if (id!=0xe000 || f!=0x203 || (op!=0 && op!=2) || n!=2) {return false;}
++    int ix=cc_find150(lduw_be_p(v));
++    if (ix<0) {return false;}
++    if (cc_cards150[ix].len>=28) {
++        put138(id,0x200,12,cc_cards150[ix].d+12,cc_cards150[ix].len-12);
++        return true;
++    }
++    const InstrumentRow150 *r=&cct150.row[ix];
++    const uint8_t *text=r->title;
++    unsigned len=r->tlen;
++    if (!r->tlen || r->tlen+len+10>CIC150_BODY) {return false;}
++    uint8_t out[CIC150_BODY]={0,0,1};
++    stw_be_p(out+3,r->id);
++    out[7]=r->color;
++    memcpy(out+8,r->title,r->tlen);
++    memcpy(out+8+r->tlen,text,len);
++    out[9+r->tlen+len]=1;
++    put138(id,0x200,12,out,10+r->tlen+len);
++    return true;
++}
++
++static void vehicle_boot138(void)
++{
++    if (getenv("CIC_NO_DEVICES") || vehicle_active138) {return;}
++    for (unsigned i=0;i<ARRAY_SIZE(devices138);i++) {
++        if (telq_w-telq_r>=TEL_Q-24) {break;}
++        uint16_t id=devices138[i];
++        telq[telq_w++%TEL_Q]=(Tel){12,{0,12,7,1,0,1,0,0,1,2,id>>8,id&255}};
++    }
++    vehicle_first=g_get_monotonic_time();
++    vehicle_active138=true;
++    fprintf(stderr,"CIC: virtual MOST profiles 138 online on isolated board\n");
++}
++static void vehicle_tick138(void)
++{
++    if (!vehicle_active138) {return;}
++    if (vehicle_boot_stage<3) {
++        /* The virtual peripherals can appear before all local proxies bind. */
++        int64_t delta=g_get_monotonic_time()-vehicle_first;
++        if (delta>=350000+vehicle_boot_stage*1750000) {
++            vehicle_boot_stage++;
++            vehicle_read138(0x2202,5);
++            vehicle_read138(0x0500,0xc77);
++            vehicle_read138(0x0500,0x220);
++            vehicle_read138(0x0500,0x22b);
++            vehicle_read138(0x0500,0xc73);
++            vehicle_read138(0x0500,0xc79);
++            vehicle_read138(0x0500,0xc72);
++            vehicle_read138(0x1001,0x200);
++            vehicle_read138(0x1001,0x202);
++            vehicle_read138(0x1001,0x222);
++            vehicle_read138(0x1001,0x510);
++        }
++    }
++    if (!vehicle_clock138) {return;}
++    int64_t now=g_get_monotonic_time();
++    if (now<vehicle_due138) {return;}
++    vehicle_due138=now+1000000;
++    GDateTime *d=g_date_time_new_now_local();
++    if (!d) {return;}
++    int y=g_date_time_get_year(d);
++    uint8_t b[]={0,0,0,g_date_time_get_hour(d),g_date_time_get_minute(d),
++                 g_date_time_get_second(d),g_date_time_get_day_of_month(d),
++                 g_date_time_get_day_of_week(d),g_date_time_get_month(d),y>>8,y&255};
++    put138(0xe000,0x515,12,b,sizeof(b));
++    g_date_time_unref(d);
++}
++static void vehicle_read138(uint16_t id,uint16_t f)
++{
++    if (cc_read150(id,f)) {return;}
++    if (vehicle135_read(id,f)) {return;}
++    static const uint8_t empty[32]={0};
++    unsigned len=0;
++    uint8_t b=0;
++    switch (id) {
++    case 0x2202:
++        if (f==0x005) {len=2;}
++        break;
++    case 0x1001:
++        if (f==0x200 || f==0x202 || f==0x222 || f==0x510) {
++            put138(id,f,1,empty,f==0x202 || f==0x222?2:0);
++        }
++        return;
++    case 0xd102:
++        if (f==0x430) {b=3;len=1;}
++        break;
++    case 0xe000:
++        if (f==0x515) {vehicle_clock138=true;vehicle_due138=0;}
++
++        break;
++    case 0x5200:
++        if (f==0x23c) {len=1;b=2;}
++        if (f==0x094) {len=2;}
++        break;
++    case 0x5400:
++        if (f==0x200) {b=vehicle_bt138?1:0;len=1;}
++        if (f==0x402) {
++            static const uint8_t name[]={0,0,'I',0,'D',0,'E',0,'m',0,'u',0,' ',0,'C',0,'I',0,'C',0,0};
++            put138(id,f,12,name,sizeof(name));return;
++        }
++        if (f==0x420 || f==0x421) {len=1;}
++        if (f==0x423) {len=7;}
++        if (f==0xc0d) {put138(id,f,12,vehicle_bt_bits,2);return;}
++        if (f==0x221 || f==0xc0b || f==0xc0d || f==0xc10) {len=2;}
++        break;
++    case 0x5000:
++        if (f==0x094 || f==0x253 || f==0x254 || f==0x25a) {len=2;}
++        if (f==0x423) {len=4;}
++        if (f==0x703) {len=5;}
++        if (f==0x700 || f==0x425 || f==0x427 || f==0x446 ||
++            f==0xc60 || f==0xc70 || f==0xd01) {len=1;}
++        break;
++    case 0x5101:
++        if (f==0x405 || f==0xc6a) {len=3;}
++        if (f==0x40f || f==0xd55) {len=1;}
++        if (f==0xd00 || f==0xd02 || f==0xd05) {len=2;}
++        if (f==0xd01) {len=6;}
++        break;
++    case 0xed01:
++        if (f==0x094) {len=2;}
++        if (f==0xc00 || f==0xc75) {len=1;}
++        if (f==0xc86) {len=3;}
++        if (f==0xc51) {len=16;}
++        if (f>=0xe00 && f<0xe00+ARRAY_SIZE(vehicle_windows138) &&
++            vehicle_windows138[f-0xe00]!=0) {len=7;}
++        break;
++    }
++    if (len) {put138(id,f,12,len==1?&b:empty,len);}
++}
++static void vehicle_output138(void)
++{
++    if (!vehicle_active138 || tx_len<12 || tx_len>TEL_MAX) {return;}
++    const uint8_t *v=tx_buf+12;
++    uint16_t id=lduw_be_p(tx_buf+6),f=lduw_be_p(tx_buf+8);
++    unsigned op=tx_buf[10],n=tx_len-12;
++    if (id==0xe501) {return;}
++    if (id==0x1001 && op==12 && ((f==0x200 && n==1) ||
++        ((f==0x202 || f==0x222) && n==9) || (f==0x510 && n==1))) {
++        qemu_mutex_lock(&tel_lock);
++        put138(id,f,op,v,n);
++        qemu_mutex_unlock(&tel_lock);
++        return;
++    }
++    if (op>8) {return;}
++    qemu_mutex_lock(&tel_lock);
++    if (((id>=0xe701 && id<=0xe704) || id==0xe706) &&
++        ((f==1 && op==0 && n>=3 && n<=11) ||
++         (op==1 && (f==0 || f==1 || f==2 || f==0xc00 || f==0xc11 || f==0xc14)) ||
++         (op==6 && (f==0xc01 || f==0xc20 || (f==0xc50 && n==3))) ||
++         (op==0 && f==0xc30))) {
++        put138(id,f,op,v,n);
++    } else if (id==0x1001 && f==0x510 && (op==0 || op==2) && n==1) {
++        put138(id,f,op,v,n);
++    } else if (id==0x5400 && f==0xc0c && op==6 && n==4) {
++        memcpy(vehicle_bt_bits,v+2,2);
++        put138(id,f,13,v,2);vehicle_read138(id,0xc0d);
++    } else if (vehicle_detail145(id,f,op,v,n)) {
++        /* instrument detail from current session */
++    } else if (vehicle135_write(id,f,op,v,n)) {
++        /* Already responded with a status of the correct shape. */
++    } else if (id==0xed01 && f==0xc03 && op==0 && n==14) {
++        put138(id,f,12,v,n);
++    } else if (f==1 && op==0 && n>=5 && v[0]==1) {
++        for (unsigned i=3;i+1<n;i+=2) {vehicle_read138(id,lduw_be_p(v+i));}
++    } else if (op==1) {
++        vehicle_read138(id,f);
++    } else if (id==0x5400 && (f==0x200 || f==0x400) &&
++               (op==0 || op==2) && n==1 && v[0]<=1) {
++        vehicle_bt138=v[0];
++        vehicle_read138(id,0x200);
++    } else if (id==0xed01 && f==0x090 && op==6 && n==7 &&
++               (lduw_be_p(v+2)==0xca0 || lduw_be_p(v+2)==0xc10 ||
++                lduw_be_p(v+2)==0xc20 || lduw_be_p(v+2)==0xc30 || lduw_be_p(v+2)==0xc40)) {
++        unsigned slot=vehicle_head138++%ARRAY_SIZE(vehicle_windows138);
++        vehicle_windows138[slot]=lduw_be_p(v+2);
++        uint8_t result[]={v[0],v[1],14,slot};
++        put138(id,f,13,result,4);
++    } else if (id==0xed01 && (f==0x091 || f==0x092) && n>=4 && v[2]==14 &&
++               v[3]<ARRAY_SIZE(vehicle_windows138) && vehicle_windows138[v[3]]) {
++        if (op==8 && f==0x092) {vehicle_read138(id,0xe00+v[3]);}
++        if (op==6 && f==0x091) {vehicle_windows138[v[3]]=0;put138(id,f,13,v,2);}
++    } else if ((op==0 || op==2) &&
++        ((id==0xda01 && ((f==0x200 && n==16) || (f==0x201 && n==1))) ||
++         (id==0x5200 && ((f==0x237 && n==1) || (f==0x433 && n==4))))) {
++        put138(id,f,12,v,n);
++    }
++    qemu_mutex_unlock(&tel_lock);
++}
++
++/* A real language acknowledgement establishes the ZBE handshake.
++ * Never replace a user's boot script or force a particular language. */
++static bool cic_once;
++int cic_f02_ready156;
++static void cic_on_configured(void)
++{
++    static const uint8_t header[] = {0,13,2,0,1,2,0x10,1,2,0,0,1};
++    if (!getenv("CIC_FRAME") || cic_once || tel_cur.len!=13 ||
++        memcmp(tel_cur.d,header,sizeof(header))) {
++        return;
++    }
++    cic_once = true;
++    qatomic_set(&cic_f02_ready156, 1);
++    vehicle_boot138();
++    if (telq_w-telq_r<TEL_Q) {
++        telq[telq_w++ % TEL_Q] = (Tel){13,{0,13,2,0,1,2,0xd1,2,4,0x30,0x0c,1,3}};
++        fprintf(stderr,"CIC: first language=%02x, virtual terminal on\n",tel_cur.d[12]);
++    }
+ }
+ 
+ static bool cic_hypercall(CPUSH4State *env)
+@@ -360,15 +908,21 @@
+         break;
+     case 1:
+         qemu_mutex_lock(&tel_lock);
++        vehicle_tick138();
+         if (telq_r != telq_w) {
+-            tel_cur = telq[telq_r++ % TEL_Q];
++            unsigned slot = telq_r++ % TEL_Q;
++            tel_cur = telq[slot];
++            g_free(art_cur154);
++            art_cur154 = g_steal_pointer(&art_queue154[slot]);
++            cic_on_configured();
++            vehicle_input145();
+             ret = tel_cur.len;
+         }
+         qemu_mutex_unlock(&tel_lock);
+         if (ret && in_dbg) {
+             fprintf(stderr, "cic: telegrama entregue ao HmiMain:");
+             for (int i = 0; i < tel_cur.len; i++) {
+-                fprintf(stderr, " %02x", tel_cur.d[i]);
++                fprintf(stderr, " %02x", cic_bytes154()[i]);
+             }
+             fprintf(stderr, "\n");
+         }
+@@ -376,7 +930,7 @@
+     case 2: {
+         uint32_t o = env->gregs[4];
+         for (int i = 3; i >= 0; i--) {
+-            ret = ret << 8 | (o + i < tel_cur.len ? tel_cur.d[o + i] : 0);
++            ret = ret << 8 | (o < tel_cur.len && o + i < tel_cur.len ? cic_bytes154()[o + i] : 0);
+         }
+         break;
+     }
+@@ -391,6 +945,7 @@
+         break;
+     case 5:                                     /* fim: repassa ao IDEmu */
+         cic_output_tel();
++        vehicle_output138();
+         break;
+     default:
+         return false;
+@@ -484,6 +1039,7 @@
+     hc_this = hc_buf = 0;
+ }
+ 
++void cic_bind_bank(uint8_t *bank, size_t size);
+ static void cic_init(MachineState *machine)
+ {
+     MemoryRegion *sysmem = get_system_memory();
+@@ -500,6 +1056,7 @@
+         uint64_t first = MIN(machine->ram_size, 256 * MiB);
+         memory_region_init_ram(ram, NULL, "cic.ram", first, &error_fatal);
+         memory_region_add_subregion(sysmem, RAM_BASE, ram);
++        cic_bind_bank(memory_region_get_ram_ptr(ram),first);
+         if (machine->ram_size > first) {
+             MemoryRegion *ram2 = g_new(MemoryRegion, 1);
+             memory_region_init_ram(ram2, NULL, "cic.ram2", machine->ram_size - first, &error_fatal);

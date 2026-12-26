@@ -624,8 +624,11 @@ class Runtime:
             if magic != 0x52464449 or not seq or len(m) < 32 + w * h * 3: return None
             if busy and busy != seq: time.sleep(0.002); continue
             raw = bytes(m[32:32 + w * h * 3])
-            if struct.unpack_from('<II', m, 4) == (seq, w) and struct.unpack_from('<I', m, 16)[0] == busy: break    # nada recomeçou durante a cópia
-        return seq, w, h, raw
+            if struct.unpack_from('<IIIII', m, 0) == (magic, seq, w, h, busy):
+                return seq, w, h, raw
+        # The writer was busy on all attempts. Retry on the next display poll
+        # instead of returning uninitialised or partially overwritten pixels.
+        return None
 
     def screen_png(self):
         m = self._map(); seq = self.frame_seq()

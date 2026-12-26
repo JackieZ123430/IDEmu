@@ -191,6 +191,8 @@ window.IDE = window.IDE || {};
     ['O emulador encontrou um erro', 'The emulator hit an error'],
     ['Veja a aba Logs para detalhes.', 'See the Logs tab for details.'],
     ['Aguardando imagem…', 'Waiting for the picture…'],
+    ['Aguardando o controlador iDrive', 'Waiting for iDrive controller'],
+    ['CIC desligado · último quadro', 'CIC off · last frame'],
     ['O display aparece assim que o sistema desenhar o primeiro quadro.', 'The display appears as soon as the system draws its first frame.'],
     ['Sistema pronto em {s} s.', 'System ready in {s} s.'],
     ['Sistema pronto. O display está ativo.', 'System ready. The display is active.'],

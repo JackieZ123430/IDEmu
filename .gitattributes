@@ -5,6 +5,7 @@
 *.c text eol=lf
 *.h text eol=lf
 *.inc text eol=lf
+src/cic/better/*.patch text eol=lf whitespace=-blank-at-eol
 # Launchers do Windows
 *.bat text eol=crlf
 *.ps1 text eol=crlf
