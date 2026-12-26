@@ -17,6 +17,12 @@ python -m idemu gui
 
 脚本针对 QEMU 11.1.2。在原有跨平台补丁之后，`src/cic/better/apply.py` 检查九个文件的内容并应用差异。已经应用过的文件按结果摘要识别，未知源文件会报错。macOS 和 Linux 继续使用原来的板卡实现。更换 Windows 版本时，一并更新 Python、网页和 `bin/qemu-system-sh4.exe`。
 
+### 从首版更新
+
+已使用 `c71aa98d` 构建的用户，关闭 CIC 后在 `idemu-better` 分支执行 `git pull --ff-only`，再运行 `.\windows\Build.ps1 -Step cic`。脚本能识别首版的 `op_helper.c`，并校验更新结果。自行修改过的文件仍会触发保护。
+
+本次修复处理了进出倒车雷达时出现的第二组扫描线状态。验证时打开 PDC，分别设置左前和右后障碍，检查彩色扇区。退出 PDC 后再进入媒体并返回，检查菜单动画是否保持流畅。遇到不匹配的绘图参数，仍交给 SH-4 执行。
+
 ## 运行和验证
 
 1. 在界面中选择 CIC High，使用已装配的合法本地镜像启动。测试用的主机版本为 008_090_002。

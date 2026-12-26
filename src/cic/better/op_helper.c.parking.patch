@@ -1,0 +1,31 @@
+--- a/target/sh4/op_helper.c
++++ b/target/sh4/op_helper.c
+@@ -688,14 +688,17 @@
+         B134(0x124)!=0 || B134(0x128)!=255 ||
+         B134(0x130)!=1 || B134(0x134)!=1 || B134(0x13c)!=4 ||
+         B134(0x140)!=0xcc || B134(0x144)!=0 || B134(0x148)!=0 ||
+-        B134(0x14c)!=0 || B134(0x16c)!=0 || B134(0x174)!=1 || p[120]!=255 ||
++        B134(0x14c)!=0 || B134(0x16c)!=0 || p[120]!=255 ||
++        /* The scanline state mirrors the 0x4000 context bit. Both values
++         * occur when switching parking overlays. Reject mismatched pairs. */
++        B134(0x174)!=((O134(16)>>14)&1u) ||
+         B134(0x15c)!=ctx+20 || B134(0x164)!=4) {return 0;}
+     unsigned width,remain,sx,sy,dx,dy,stride;
+     unsigned rop=O134(64),weight=O134(68),flags=O134(16);
+     unsigned mask=(flags&0x2000)?O134(100):0,fg=O134(20);
+     uint32_t src,dst;
+     if (m==1) {
+-        if (flags!=0x4008 || (rop!=0x80102 && rop!=0xc0102) ||
++        if ((flags!=0x4008 && flags!=0x0008) || (rop!=0x80102 && rop!=0xc0102) ||
+             B134(0x12c)!=3 || B134(0x138)!=0 || B134(0x198)!=0 ||
+             B134(0x1b8)!=0 || B134(0x190)!=4 ||
+             B134(0x1c0)!=base+0x100 || B134(0x1c4)!=base+0x140 ||
+@@ -704,7 +707,7 @@
+         dx=B134(0x180);dy=B134(0x184);width=B134(0x188);
+         remain=B134(0x1ec);stride=B134(0x18c);
+     } else {
+-        if (flags!=0x6008 || (rop!=0x10102 && rop!=0x50102) ||
++        if ((flags!=0x6008 && flags!=0x2008) || (rop!=0x10102 && rop!=0x50102) ||
+             r[9]!=base+0x140 || B134(0x12c)!=1 || B134(0x138)!=1 ||
+             B134(0x194)!=4 || B134(0x1a0)!=1 || B134(0x1a4) ||
+             B134(0x1a8) || B134(0x1d8) || B134(0x1dc) ||

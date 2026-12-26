@@ -83,6 +83,27 @@ class TestDisplay(unittest.TestCase):
 
 
 class TestBetterPatches(unittest.TestCase):
+    def test_versioned_upgrade_is_scoped_and_checks_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = 'target/sh4/op_helper.c'
+            target = root / name
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'v1\r\n')
+            delta = root / 'upgrade.patch'
+            manifest = {name: [patches.digest('base\n'), patches.digest('v2\n')]}
+            (root / 'versions.json').write_text(json.dumps(manifest))
+            header = f'--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-v1\n'
+            delta.write_text(header + '+wrong\n')
+            with patch.dict(patches.UPGRADES, {(name, patches.digest('v1\n')): delta.name}):
+                with self.assertRaisesRegex(ValueError, 'invalid result'):
+                    patches.prepare(root, root)
+                self.assertEqual(target.read_bytes(), b'v1\r\n')
+                delta.write_text(header + '+v2\n')
+                self.assertEqual(patches.prepare(root, root), 1)
+                self.assertEqual(target.read_bytes(), b'v2\n')
+                self.assertEqual(patches.prepare(root, root), 0)
+
     def test_board_matches_release(self):
         versions = json.loads((patches.HERE / 'versions.json').read_text())
         for name in ('cic.c', 'cic_pci.c'):

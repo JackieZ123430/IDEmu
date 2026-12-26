@@ -1,7 +1,7 @@
 """Apply the Windows CIC delta after the common IDEmu board preparation.
 
-No patch executable is required. Only a known 11.1.2 preimage or the exact
-result is accepted. Validate all targets before writing any of them.
+No patch executable is required. Accept only known 11.1.2 inputs, including
+previous releases. Validate all targets before writing any of them.
 """
 from pathlib import Path
 import hashlib
@@ -12,6 +12,11 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+# Exact normalized SHA-256 from the first Better release, c71aa98d.
+UPGRADES = {
+    ("target/sh4/op_helper.c", "1018a969f914cc3b2ac83fd9f14e2d13798283837c5b1b40ec484631a3ca9493"):
+        "op_helper.c.parking.patch",
+}
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 def digest(text):
@@ -62,11 +67,13 @@ def prepare(root, bundle=HERE):
         if path.resolve() != path or not path.is_relative_to(root):
             raise ValueError(f"invalid source path {name}")
         old = path.read_text(encoding="utf8")
-        if digest(old) == after:
+        fingerprint = digest(old)
+        if fingerprint == after:
             continue
-        if digest(old) != before:
+        delta = path.name + ".patch" if fingerprint == before else UPGRADES.get((name, fingerprint))
+        if not delta:
             raise ValueError(f"{name} changed. Use a fresh QEMU 11.1.2 tree and src/cic/build.sh.")
-        patch = (bundle / (path.name + ".patch")).read_text(encoding="utf8")
+        patch = (bundle / delta).read_text(encoding="utf8")
         text = apply_hunks(old, patch, name)
         if digest(text) != after:
             raise ValueError(f"invalid result for {name}")
