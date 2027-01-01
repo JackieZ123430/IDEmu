@@ -3,6 +3,8 @@ import json, os, re, struct, subprocess, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from idemu import coding7, mgu7, server
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from isolated_run import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 def tiny_dictionary():

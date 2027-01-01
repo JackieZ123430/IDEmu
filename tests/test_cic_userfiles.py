@@ -3,6 +3,8 @@ import importlib.util, os, struct, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, 'tools', 'cic'))
 from idemu import cic
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from isolated_run import setUpModule, tearDownModule  # noqa: E402,F401
 import efs, mkimagefs
 
 PKG = cic.find_pkg(None)

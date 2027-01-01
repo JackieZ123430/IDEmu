@@ -62,13 +62,16 @@ while True:
                 try: c.sendall(d)
                 except OSError:
                     conns.remove(c)
+                    c.close()
         else:
             try:
                 d = f.recv(65536)
             except OSError:
                 d = b""
             if not d:
-                conns.remove(f); f.close()
+                if f in conns:       # pode já ter saído no sendall acima (corrida → ValueError)
+                    conns.remove(f)
+                f.close()
             else:
                 pending.extend(d)
 '''

@@ -593,24 +593,26 @@ class Mgu7Runtime(runtime.Runtime):
     def frame_bytes(self):
         m = self._map()
         if not m or len(m) < 64: return None
+        rgb = None                  # escrita que não termina nas 6 tentativas: sem quadro agora, quem chamou pede de novo
         for _ in range(6):
             w, h, seq = self._hdr(m); b = self._busy(m)
             if not seq or w <= 0 or h <= 0 or len(m) < 64 + w * h * 4: return None
             if b and b != seq: time.sleep(0.002); continue          # o glhost7 está escrevendo este quadro
             rgb = self._rgb(m, w, h)
             if self._hdr(m)[2] == seq and self._busy(m) == b: break
-        return seq, w, h, rgb
+        return None if rgb is None else (seq, w, h, rgb)
     def frame_rgba(self):
         """O quadro como o glhost7 o grava (RGBA, topo primeiro): o navegador o usa direto, sem converter para RGB e de volta."""
         m = self._map()
         if not m or len(m) < 64: return None
+        raw = None                  # escrita que não termina nas 6 tentativas: sem quadro agora, quem chamou pede de novo
         for _ in range(6):
             w, h, seq = self._hdr(m); b = self._busy(m)
             if not seq or w <= 0 or h <= 0 or len(m) < 64 + w * h * 4: return None
             if b and b != seq: time.sleep(0.002); continue          # o glhost7 está escrevendo este quadro
             raw = bytes(m[64:64 + w * h * 4])
             if self._hdr(m)[2] == seq and self._busy(m) == b: break  # nada começou a ser escrito durante a cópia (quadro inteiro)
-        return seq, w, h, raw
+        return None if raw is None else (seq, w, h, raw)
     def screen_png(self):
         seq0 = self.frame_seq()
         if seq0 and self._png[0] == seq0: return self._png[1], seq0          # o celular pede a cada 50 ms: não reconverte um quadro que não mudou

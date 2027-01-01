@@ -620,13 +620,14 @@ class Runtime:
         """(seq, largura, altura, bytes RGB) do quadro atual. O renderizador escreve por cima: recopia se o quadro mudou durante a cópia."""
         m = self._map()
         if not m or len(m) < 32: return None
+        raw = None                                                            # renderizador parado no meio da escrita nas 6 tentativas: sem quadro agora, quem chamou pede de novo
         for _ in range(6):
             magic, seq, w, h, busy = struct.unpack_from('<IIIII', m, 0)       # busy = quadro em escrita (glhost novo); 0 nos binários antigos
             if magic != 0x52464449 or not seq or len(m) < 32 + w * h * 3: return None
             if busy and busy != seq: time.sleep(0.002); continue
             raw = bytes(m[32:32 + w * h * 3])
             if struct.unpack_from('<II', m, 4) == (seq, w) and struct.unpack_from('<I', m, 16)[0] == busy: break    # nada recomeçou durante a cópia
-        return seq, w, h, raw
+        return None if raw is None else (seq, w, h, raw)
 
     def screen_png(self):
         m = self._map(); seq = self.frame_seq()
