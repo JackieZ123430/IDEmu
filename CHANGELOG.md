@@ -25,7 +25,7 @@
 - Twelve more head unit languages in the coding editor, including Ukrainian (#23). Each one needs its texts in your firmware package.
 - Windows: the source can be checked out again (#26) and the package includes the iDrive 8 image builder (#27).
 - Fixed an error 500 when a frame was cut short.
-- New tools: screenshot regression, CAN/MOST bus profile, release package check. 556 tests.
+- New tools: screenshot regression, CAN/MOST bus profile, release package check.
 
 ### Known limits
 - Route guidance, radio and audio do not work on any generation.
