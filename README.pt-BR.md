@@ -19,8 +19,8 @@ macOS: v0.3.0. Windows: ainda v0.2.0, enquanto o pacote novo é compilado e conf
 ## Download
 
 <p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Baixar para macOS (Apple Silicon)" src="https://img.shields.io/badge/Baixar-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Baixar para Windows (x64)" src="https://img.shields.io/badge/Baixar-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.3.0/IDEmu-macos-arm64.zip"><img alt="Baixar para macOS (Apple Silicon)" src="https://img.shields.io/badge/Baixar-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.2.0/IDEmu-windows-x64.zip"><img alt="Baixar para Windows (x64)" src="https://img.shields.io/badge/Baixar-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 </p>
 
 Todas as versões em [Releases](https://github.com/herrbimmer/IDEmu/releases). Os pacotes trazem só o programa e os binários do QEMU/renderizadores. **Nenhum firmware, imagem ou dado da BMW vai junto**: use os seus próprios pacotes (veja [NOTICE](NOTICE)).
