@@ -35,6 +35,12 @@ class ReleaseCheckTest(unittest.TestCase):
                   'IDEmu/packages/swfl.bin', 'IDEmu/PSdZData/x', 'IDEmu/idemu/environments/a'):
             self.assertTrue(self.run_check([n])[0], n)
 
+    def test_own_source_folders_pass(self):
+        bad, warn = self.run_check(['IDEmu/src/mgu22/', 'IDEmu/src/mgu22/usbfake/', 'IDEmu/src/mgu22/usbfake/libudev.map', 'IDEmu/src/cic/a.c'])
+        self.assertEqual((bad, warn), ([], []))
+        for n in ('IDEmu/src/mgu22/Image', 'IDEmu/src/mgu22/Image.bin', 'IDEmu/src/mgu22/coding.tab', 'IDEmu/x/src/mgu22/a.c', 'IDEmu/src/cic/disk.img'):
+            self.assertTrue(self.run_check([n])[0], n)
+
     def test_images_fail(self):
         for n in ('IDEmu/idemu/shim.img', 'IDEmu/a/disk.qcow2', 'IDEmu/a/x.swfl', 'IDEmu/settings.json'):
             self.assertTrue(self.run_check([n])[0], n)

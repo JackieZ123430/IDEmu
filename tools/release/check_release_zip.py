@@ -18,6 +18,9 @@ FORBIDDEN_DIRS = {'mgu7', 'mgu22', 'cic', 'environments', 'packages', 'psdzdata'
 # firmware / disk-image / snapshot extensions
 FORBIDDEN_EXT = ('.swfl', '.img', '.qcow2', '.qcow', '.vmdk', '.vdi', '.ifs', '.sqfs', '.squashfs', '.ubi', '.ubifs', '.vmstate', '.snapshot')
 FORBIDDEN_NAMES = {'shim.img', 'snapshot', 'settings.json'}
+# src/cic, src/mgu22... hold our own code: allowed there, and only for source files (or the directory entry itself)
+SOURCE_ROOTS = ('src', 'tools')
+SOURCE_EXT = ('.c', '.h', '.py', '.sh', '.md', '.map', '.inc')
 # not blocking by default (the repo ignores it as a "decompiled shader dump"): reported as a warning, fatal with --strict
 SUSPECT_PARTS = (('bin', 'glsl'), ('bin', 'shader_index.txt'))
 
@@ -25,15 +28,15 @@ SUSPECT_PARTS = (('bin', 'glsl'), ('bin', 'shader_index.txt'))
 def members(path):
     if os.path.isdir(path):
         for root, dirs, files in os.walk(path):
-            for n in dirs + files:
-                yield os.path.relpath(os.path.join(root, n), path).replace(os.sep, '/')
+            for n in [d + '/' for d in dirs] + files:
+                yield os.path.relpath(os.path.join(root, n), path).replace(os.sep, '/') + ('/' if n.endswith('/') else '')
     elif zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as z:
             yield from z.namelist()
     elif tarfile.is_tarfile(path):
         with tarfile.open(path) as t:
             for m in t.getmembers():
-                yield m.name
+                yield m.name + ('/' if m.isdir() else '')
     else:
         raise SystemExit('%s: not a zip, tar or directory' % path)
 
@@ -48,8 +51,8 @@ def classify(name):
     ps = [p.lower() for p in parts_of(name)]
     if not ps:
         return None
-    for p in ps:
-        if p in FORBIDDEN_DIRS:       # as a directory component (or a bare entry of that name) anywhere in the path
+    for i, p in enumerate(ps):
+        if p in FORBIDDEN_DIRS and not own_source(ps, i, name.endswith('/')):       # as a directory component (or a bare entry of that name) anywhere in the path
             return 'bad', 'path component %r' % p
     base = ps[-1]
     if base in FORBIDDEN_NAMES:
@@ -61,6 +64,11 @@ def classify(name):
             if tuple(ps[i:i + len(sus)]) == sus:
                 return 'warn', 'decompiled shader dump (%s)' % '/'.join(sus)
     return None
+
+
+def own_source(ps, i, is_dir):
+    """True for <package>/src/<name>/... or src/<name>/... when the entry is a directory or a source file."""
+    return 1 <= i <= 2 and ps[i - 1] in SOURCE_ROOTS and (is_dir or ps[-1].endswith(SOURCE_EXT))
 
 
 def check(path):
