@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Windows nativo (shell MINGW64 do MSYS2): compila as peças do iDrive 7.
+# Windows nativo (shell UCRT64 do MSYS2): compila as peças do iDrive 7.
 #   glhost7   bin/glhost7.exe, o renderizador do host (OpenGL 4.1 core por WGL + GLEW). É o passo normal; o guest já vem compilado em idemu/guest7/.
 #   guest     binários do guest x86-64 (equivalente do build.sh, que é zsh e usa o clang/lld do Rust): clang + ld.lld do MSYS2 em out/. Precisa da libc do firmware.
 #   all       os dois.
 # Uso: src/mgu/build-windows.sh [glhost7]
 #      src/mgu/build-windows.sh guest <libc-2.27.so do MGU> [--install]   (--install copia o resultado para idemu/guest7/)
 #      src/mgu/build-windows.sh all <libc-2.27.so do MGU> [--install]
-# Pacotes: mingw-w64-x86_64-{toolchain,glew,pkgconf} (glhost7) e mingw-w64-x86_64-{clang,lld} + python (guest). A libc vem do firmware extraído
+# Pacotes: mingw-w64-ucrt-x86_64-{toolchain,glew,pkgconf} (glhost7) e mingw-w64-ucrt-x86_64-{clang,lld} + python (guest). A libc vem do firmware extraído
 # (tools/mgu/har.py; em mgu7/work/root/lib/libc-2.27.so durante o build da imagem) e a libdl-2.27.so é a que está ao lado dela.
 set -euo pipefail
-[[ ${MSYSTEM:-} == MINGW64 ]] || { echo "ERRO: rode no shell 'MSYS2 MINGW64'." >&2; exit 1; }
+[[ ${MSYSTEM:-} == UCRT64 ]] || { echo "ERRO: rode no shell 'MSYS2 UCRT64'." >&2; exit 1; }
 cd "$(dirname "${BASH_SOURCE[0]}")"
 HERE=$(pwd)
 ROOT=$(cd ../.. && pwd)
@@ -24,7 +24,7 @@ build_glhost7() {
     -Wno-incompatible-pointer-types -Wno-builtin-declaration-mismatch -Wno-implicit-function-declaration \
     glhost7.c $flags -lopengl32 -lgdi32 -lws2_32 -lwinmm -lm -o "$ROOT/bin/glhost7.exe"
   # DLLs do MinGW de que ele depende (glew32.dll...); opengl32.dll é do Windows
-  ldd "$ROOT/bin/glhost7.exe" | awk '/\/mingw64\//{print $3}' | sort -u | while read -r d; do cp -u "$d" "$ROOT/bin/"; done
+  ldd "$ROOT/bin/glhost7.exe" | awk '/\/ucrt64\//{print $3}' | sort -u | while read -r d; do cp -u "$d" "$ROOT/bin/"; done
   ls -l "$ROOT/bin/glhost7.exe"
 }
 
@@ -34,7 +34,7 @@ build_guest() {
   [[ -f $libc ]] || { echo "ERRO: $libc não existe" >&2; exit 1; }
   local libdl; libdl=$(dirname "$libc")/libdl-2.27.so
   [[ -f $libdl ]] || { echo "ERRO: $libdl não existe (a libdl do firmware fica ao lado da libc)" >&2; exit 1; }
-  command -v clang >/dev/null && command -v ld.lld >/dev/null || { echo "ERRO: pacman -S mingw-w64-x86_64-clang mingw-w64-x86_64-lld" >&2; exit 1; }
+  command -v clang >/dev/null && command -v ld.lld >/dev/null || { echo "ERRO: pacman -S mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld" >&2; exit 1; }
   local py=${PYTHON:-python}
   mkdir -p out/lib
   cp "$libc" out/lib/libc.so.6

@@ -148,7 +148,7 @@ def build(psdz=None, log=print, progress=lambda p, s: None):
         shutil.copy2(DEV_QEMU, QEMU)
         log('QEMU atualizado a partir de %s' % DEV_QEMU)
     if not os.path.isfile(QEMU):
-        raise RuntimeError('bin/qemu-system-sh4%s não existe: rode %s' % (runtime.EXE, 'tools/qemu/build-sh4-windows.sh (shell MSYS2 MINGW64)' if ipc.IS_WIN else 'src/cic/build.sh'))
+        raise RuntimeError('bin/qemu-system-sh4%s não existe: rode %s' % (runtime.EXE, 'tools/qemu/build-sh4-windows.sh (shell MSYS2 UCRT64)' if ipc.IS_WIN else 'src/cic/build.sh'))
     progress(5, 'Lendo o pacote %s' % os.path.basename(pkg))
     old = {k: os.environ.get(k) for k in ('CIC_NOECURESET',)}
     os.environ['CIC_NOECURESET'] = '1'           # se o Root pedir reset ele segue vivo (o HMI não some da tela)

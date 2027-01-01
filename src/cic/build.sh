@@ -4,7 +4,7 @@ set -e
 Q=${CIC_QEMU:-$HOME/id4-qemu/qemu-11.1.2}
 B=${CIC_BUILD:-$HOME/id4-qemu/build}
 H=$(cd "$(dirname "$0")" && pwd)
-# Windows (shell MSYS2 MINGW64, ver tools/qemu/build-sh4-windows.sh): o executável é qemu-system-sh4.exe. CIC_EXE força o sufixo
+# Windows (shell MSYS2 UCRT64, ver tools/qemu/build-sh4-windows.sh): o executável é qemu-system-sh4.exe. CIC_EXE força o sufixo
 # (CIC_EXE= vazio = sem sufixo) e CIC_PYTHON escolhe o Python dos patches; no macOS/Linux nada disto muda
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; *) EXE= ;; esac
 EXE=${CIC_EXE-$EXE}

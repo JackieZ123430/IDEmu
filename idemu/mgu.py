@@ -57,7 +57,7 @@ def mguhost_path():
     if not IS_WIN: return OUT + '/guest/mguhost'
     for p in (os.path.join(runtime.BIN, 'mguhost.exe'), os.path.join(OUT, 'guest', 'mguhost.exe')):
         if os.path.isfile(p): return p
-    raise RuntimeError('mguhost.exe não encontrado em bin/: compile com "bash src/mgu22/build-windows.sh host" no shell MSYS2 MINGW64')
+    raise RuntimeError('mguhost.exe não encontrado em bin/: compile com "bash src/mgu22/build-windows.sh host" no shell MSYS2 UCRT64')
 
 def _angle_dirs_win():
     """Pastas candidatas a ter libEGL.dll + libGLESv2.dll (ANGLE) no Windows: bin/ do IDEmu, Edge, Chrome e apps Electron instalados por usuário."""
@@ -365,7 +365,7 @@ class MguRuntime(runtime.Runtime):
             except Exception as e: tab = None; print('codificação do iDrive 8:', e)
             self.coding_rows = len(tab.splitlines()) if tab else 0
             host = mguhost_path(); qargs, accel = accel_args(); self.accel = accel      # antes de gastar GBs de RAM: falta de mguhost.exe / QEMU aparece logo
-            if IS_WIN and not os.path.isfile(QEMU): raise RuntimeError('qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 MINGW64')
+            if IS_WIN and not os.path.isfile(QEMU): raise RuntimeError('qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 UCRT64')
             ram = _prepare_ram(dtb, tab); self._mark('ram')
             shm = SHM
             if IS_WIN: self._ram, shm = ram

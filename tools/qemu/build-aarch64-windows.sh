@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Compila o QEMU 11.1.2 (aarch64-softmmu, máquina `virt`) para Windows NATIVO com o backend de memória `memory-backend-winshm` do iDrive 8 (MGU22):
-# bin/qemu-system-aarch64.exe, no shell MINGW64 do MSYS2. Complementa tools/qemu/build-arm-windows.sh (o do iDrive 5/6, omap5-uevm).
+# bin/qemu-system-aarch64.exe, no shell UCRT64 do MSYS2. Complementa tools/qemu/build-arm-windows.sh (o do iDrive 5/6, omap5-uevm).
 # Não mexe em nenhum QEMU instalado nem no fonte do build do iDrive 5/6: usa a mesma tarball (~/idemu-qemu) mas extrai o fonte numa pasta própria
 # (qemu-<versão>-a64), porque este script edita backends/meson.build.
 #
 # Em x86-64 o guest aarch64 só roda em TCG (emulação pura): muito mais lento que o HVF do Mac. Em Windows on ARM (MSYS2 CLANGARM64) o script liga o WHPX.
 set -euo pipefail
-case "${MSYSTEM:-}" in MINGW64|CLANGARM64) ;; *) echo "ERRO: rode no shell 'MSYS2 MINGW64' (ou CLANGARM64, em Windows on ARM)." >&2; exit 1;; esac
+case "${MSYSTEM:-}" in UCRT64|CLANGARM64) ;; *) echo "ERRO: rode no shell 'MSYS2 UCRT64' (ou CLANGARM64, em Windows on ARM)." >&2; exit 1;; esac
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 W=${QEMU_BUILD_DIR:-$HOME/idemu-qemu}
 VER=11.1.2
@@ -25,7 +25,7 @@ if [[ ! -d $SRC ]]; then
 fi
 cp "$ROOT/tools/qemu/symlink-install-tree-win.py" "$SRC/scripts/symlink-install-tree.py"   # sem symlink no Windows: o qemu-bundle não é usado
 
-# libfdt: a máquina virt monta/lê a árvore de dispositivos (e carrega o -dtb do iDrive 8). O MSYS2 MINGW64 não tem pacote do dtc: usa o libfdt interno do QEMU (baixa o subprojeto dtc)
+# libfdt: a máquina virt monta/lê a árvore de dispositivos (e carrega o -dtb do iDrive 8). O MSYS2 UCRT64 não tem pacote do dtc: usa o libfdt interno do QEMU (baixa o subprojeto dtc)
 
 # o backend novo: copia o fonte e o registra no meson (só no Windows). Idempotente.
 cp "$ROOT/src/qemu/hostmem-winshm.c" "$SRC/backends/hostmem-winshm.c"
@@ -120,7 +120,7 @@ mkdir -p "$ROOT/bin"
 cp "$BUILD/qemu-system-aarch64.exe" "$ROOT/bin/qemu-system-aarch64.exe.new"
 mv -f "$ROOT/bin/qemu-system-aarch64.exe.new" "$ROOT/bin/qemu-system-aarch64.exe"
 # as DLLs do MinGW de que ele depende (o mesmo que windows/build-native.sh faz para o qemu-system-arm.exe)
-ldd "$ROOT/bin/qemu-system-aarch64.exe" | awk '/\/(mingw64|clangarm64)\//{print $3}' | sort -u | while read -r d; do cp -u "$d" "$ROOT/bin/"; done
+ldd "$ROOT/bin/qemu-system-aarch64.exe" | awk '/\/(ucrt64|clangarm64)\//{print $3}' | sort -u | while read -r d; do cp -u "$d" "$ROOT/bin/"; done
 "$ROOT/bin/qemu-system-aarch64.exe" -machine help | grep -E '^virt ' | head -n 1
 "$ROOT/bin/qemu-system-aarch64.exe" -object help | grep -F memory-backend-winshm || { echo "ERRO: memory-backend-winshm não foi registrado no binário" >&2; exit 1; }
 echo "[ok] $ROOT/bin/qemu-system-aarch64.exe"
