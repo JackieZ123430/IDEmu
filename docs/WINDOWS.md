@@ -67,7 +67,7 @@ Depois do Caminho 1, em quem compilou:
 powershell -ExecutionPolicy Bypass -File windows\Package.ps1     # gera dist\IDEmu-windows-x64.zip (Python embutido + bin + DLLs)
 ```
 
-Quem recebe o `.zip` descompacta e dá dois cliques em `IDEmu.bat`. O pacote não leva firmware nem imagens: cada pessoa usa os próprios SWFL.
+Quem recebe o `.zip` descompacta e dá dois cliques em `IDEmu.bat`. O pacote não leva firmware nem imagens: cada pessoa usa os próprios SWFL. Para o iDrive 8 ele leva `tools\mgu\build_image.py` (o botão Build monta a imagem a partir do PSdZData) e `src\mgu22` (fonte do `mguhost`); o `mguhost.exe` já vem pronto em `bin\`, e só recompilar exige o MSYS2 e o Zig (`windows\Build.ps1`).
 
 ## Usando
 

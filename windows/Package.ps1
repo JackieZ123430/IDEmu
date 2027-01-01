@@ -27,6 +27,13 @@ if (-not $NoBinaries) {
   & robocopy (Join-Path $Repo 'bin') (Join-Path $stage 'bin') /E /XF *.new /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw 'robocopy falhou ao copiar bin' }
 }
+# iDrive 8: o botão Build chama tools\mgu\build_image.py (monta a imagem a partir do PSdZData) e src\mgu22 traz o código do mguhost (build-windows.sh, só para recompilar)
+foreach ($d in 'tools\mgu', 'src\mgu22') {
+  if (Test-Path (Join-Path $Repo $d)) {
+    & robocopy (Join-Path $Repo $d) (Join-Path $stage $d) /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy falhou ao copiar $d" }
+  }
+}
 New-Item -ItemType Directory -Force (Join-Path $stage 'windows'), (Join-Path $stage 'docs') | Out-Null
 Copy-Item (Join-Path $Repo 'windows\IDEmu.ps1') (Join-Path $stage 'windows\')
 Copy-Item (Join-Path $Repo 'IDEmu.bat') $stage

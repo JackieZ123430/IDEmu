@@ -743,7 +743,7 @@ class H(BaseHTTPRequestHandler):
             eid = q.get('env') or (rt.id if rt else None) or getattr(A, 'last_id', None)       # sem nada rodando: o último ambiente iniciado nesta sessão
             if not eid: return {'lines': []}
             envd = A.env_dir(eid)
-            f = os.path.join(envd, 'logs', {'console': 'console.log', 'qemu': 'qemu.log', 'renderer': 'renderer.log', 'v850': 'v850.log'}.get(name, 'x'))
+            f = os.path.join(envd, 'logs', {'console': 'console.log', 'qemu': 'qemu.log', 'renderer': 'renderer.log', 'v850': 'v850.log', 'diag': 'boot-diag.txt'}.get(name, 'x'))
             if name == 'build':
                 b = A.builds.get(eid) or next(iter(A.builds.values()), None)
                 return {'lines': b['log'][-tail:] if b else []}

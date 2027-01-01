@@ -206,6 +206,45 @@ def _prepare_ram(dtb_out, coding_tab=None):
     open(dtb_out, 'wb').write(d.replace(ph, struct.pack('>II', end >> 32, end & 0xffffffff)))
     return (m, name) if IS_WIN else None
 
+def _tail_file(path, nbytes=6000, nlines=30):
+    """Últimas linhas de um log (vazio se não existe)."""
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, 2); sz = f.tell(); f.seek(max(0, sz - nbytes)); t = f.read().decode('utf-8', 'replace')
+        return [l.rstrip('\r') for l in t.splitlines()][-nlines:]
+    except OSError: return []
+
+def console_milestones(lines):
+    """Do console do guest: o que já aconteceu no boot, para dizer onde ele parou em vez de só um percentual.
+    Devolve dict: coding, hmi_start, hmi_exits, touch (dispositivo de toque; '' = não havia; None = ainda não chegou lá), dead {auxiliar: linha}, missing [auxiliares que não
+    ficaram prontos], hb (última linha IDEMU-HB), rss_kb (VmRSS de cada IDEMU-HB), stall (o guest detectou parada)."""
+    r = {'coding': False, 'hmi_start': False, 'hmi_exits': 0, 'touch': None, 'dead': {}, 'missing': [], 'hb': None, 'rss_kb': [], 'stall': False}
+    for l in lines:
+        if '== coding applied' in l: r['coding'] = True
+        elif l.startswith('toque em'): r['touch'] = l[8:].strip()
+        elif 'IDEMU-HELPER-EXIT' in l: t = l.split('IDEMU-HELPER-EXIT', 1)[1].strip(); r['dead'][t.split(' ')[0]] = t
+        elif 'IDEMU-HELPER-MISSING' in l: r['missing'].append(l.split('IDEMU-HELPER-MISSING', 1)[1].strip().split(' ')[0])
+        elif 'IDEMU-HMI-START' in l: r['hmi_start'] = True
+        elif 'IDEMU-HMI-EXIT' in l: r['hmi_exits'] += 1
+        elif 'IDEMU-STALL' in l: r['stall'] = True
+        elif 'IDEMU-HB' in l:
+            r['hb'] = l.strip(); m = re.search(r'VmRSS:\s*(\d+)', l)
+            if m: r['rss_kb'].append(int(m.group(1)))
+    return r
+
+def renderer_milestones(lines):
+    """Do renderer.log (mguhost): channels = canais do guest achados na RAM (o normal é 3 ou mais: toque, comandos do HMI e GL), gl = o HMI já pediu algo ao EGL, frame = já trocou um quadro."""
+    t = '\n'.join(lines)
+    return {'channels': t.count('canal novo'), 'gl': any(k in t for k in ('ChooseConfig', 'CreateContext', 'superficie')), 'frame': '] quadro ' in t}
+
+def flat_seconds(rss):
+    """Há quantos segundos o VmRSS do HMI não muda (uma medida a cada 30 s)."""
+    n = 0
+    for v in reversed(rss):
+        if v != rss[-1]: break
+        n += 1
+    return max(0, n - 1) * 30
+
 class MguRuntime(runtime.Runtime):
     kind = 'mgu22'; disp = (2880, 960)
     def __init__(self, env_dir, env, debug=False):
@@ -238,6 +277,39 @@ class MguRuntime(runtime.Runtime):
             n += d.count(b'IDEMU-HMI-EXIT'); self._exits = (off, n, d[-13:])     # 13 = len(marcador) - 1: guarda um marcador partido ao meio, nunca um inteiro (seria contado de novo)
             return n
         except OSError: return 0
+    def _boot_state(self):
+        return (console_milestones(_tail_file(os.path.join(self.logd, 'console.log'), 400000, 4000)), renderer_milestones(_tail_file(os.path.join(self.logd, 'renderer.log'), 400000, 4000)))
+    def _hint(self, state=None):
+        """Texto curto de onde o boot está, a partir do console do guest e do renderer.log (o percentual da barra é só uma estimativa por tempo)."""
+        ms, rs = state or self._boot_state()
+        for n, l in ms['dead'].items(): return 'o auxiliar %s do guest terminou (%s)' % (n, l)
+        if not ms['hmi_start']: return 'sistema do guest subindo (o HMI ainda não foi iniciado)'
+        if ms['hmi_exits']: return 'o HMI caiu %d vez(es) e o guest o reinicia (veja logs/console.log)' % ms['hmi_exits']
+        if not rs['channels']: t = 'HMI iniciado, mas o renderizador não achou nenhum canal do guest'
+        elif not rs['gl']: t = 'HMI iniciado, mas ainda não pediu nada ao EGL (%d canal(is) achado(s)): falta o Wayland (idemuwl) ou o HMI espera outro serviço' % rs['channels']
+        elif not rs['frame']: t = 'HMI ligado ao renderizador, aguardando o primeiro quadro'
+        else: t = 'HMI desenhando, aguardando o segundo quadro'
+        if ms['touch'] == '': t += '; o dispositivo de toque não existia (idemuinput)'
+        f = flat_seconds(ms['rss_kb'])
+        return t + ('; memória do HMI parada há %d s' % f if f >= 90 else '')
+    def write_diag(self, why=''):
+        """Grava logs/boot-diag.txt: o que ajuda a diagnosticar um boot que não termina (é o arquivo a anexar num relato; a pasta pessoal do usuário vira ~)."""
+        try:
+            ms, rs = self._boot_state(); alive = lambda p: '?' if p is None else 'sim' if p.poll() is None else 'não (código %s)' % p.returncode
+            lines = [f'IDEmu iDrive 8: diagnóstico de boot ({why or "periódico"})', time.strftime('%Y-%m-%d %H:%M:%S'), 'onde está: ' + self._hint((ms, rs)),
+                     f'plataforma: {platform.platform()} / {platform.machine()} / Python {platform.python_version()} / {os.cpu_count()} CPUs',
+                     f'estado: {self.state}; barra: {self.pct}% (estimativa por tempo, não é progresso medido); decorrido: {time.time() - self.t0:.0f} s; marcos: {self.marks}',
+                     f'aceleração: {getattr(self, "accel", "?")}; RAM do guest: {MB} MiB',
+                     f'quadros (frame_seq): {self.frame_seq()}; QEMU vivo: {alive(getattr(self, "q", None))}; renderizador vivo: {alive(getattr(self, "gl", None))}']
+            if IS_WIN: lines.append(f'memória virtual livre (RAM + paginação): {_commit_free_mb()} MiB')
+            lines += [f'{k}={os.environ[k]}' for k in ('IDEMU_MGU_ACCEL', 'IDEMU_MGU_CPU', 'IDEMU_MGU_DLT', 'IDEMU_MGU_USB', 'IDEMU_ANGLE') if os.environ.get(k)]
+            lines += ['console: ' + ', '.join(f'{k}={v}' for k, v in ms.items() if k != 'rss_kb'), 'renderizador: ' + ', '.join(f'{k}={v}' for k, v in rs.items())]
+            for nm in ('console.log', 'renderer.log', 'qemu.log'):
+                lines += ['', f'--- últimas linhas de logs/{nm} ---'] + (_tail_file(os.path.join(self.logd, nm), 16000, 80) or ['(vazio ou inexistente)'])
+            t = '\n'.join(lines) + '\n'; home = os.path.expanduser('~')
+            if len(home) > 3: t = t.replace(home, '~').replace(home.replace('\\', '/'), '~')
+            with open(os.path.join(self.logd, 'boot-diag.txt'), 'w', encoding='utf-8') as f: f.write(t)
+        except Exception as e: print('iDrive 8: diagnóstico não gravado (%s)' % e)
     def _mark(self, name): self.marks[name] = round(time.time() - self.t0, 1)
     def _ram_release(self, shm=None):
         """Solta a RAM compartilhada: macOS apaga o nome do objeto POSIX (a memória some junto com os dois processos); Windows fecha o mmap do Python (o QEMU e o
@@ -292,7 +364,7 @@ class MguRuntime(runtime.Runtime):
             try: tab = coding8.build_tab(self.env)       # codificação alterada pelo usuário (None = a de fábrica)
             except Exception as e: tab = None; print('codificação do iDrive 8:', e)
             self.coding_rows = len(tab.splitlines()) if tab else 0
-            host = mguhost_path(); qargs, accel = accel_args()      # antes de gastar GBs de RAM: falta de mguhost.exe / QEMU aparece logo
+            host = mguhost_path(); qargs, accel = accel_args(); self.accel = accel      # antes de gastar GBs de RAM: falta de mguhost.exe / QEMU aparece logo
             if IS_WIN and not os.path.isfile(QEMU): raise RuntimeError('qemu-system-aarch64.exe não encontrado em bin/: compile com "bash tools/qemu/build-aarch64-windows.sh" no shell MSYS2 MINGW64')
             ram = _prepare_ram(dtb, tab); self._mark('ram')
             shm = SHM
@@ -330,7 +402,7 @@ class MguRuntime(runtime.Runtime):
             self._ioc_start()
             self.step = 'Iniciando o sistema do carro'; self.pct = 15
             slow = accel == 'tcg'                   # TCG: dezenas de vezes mais lento que HVF/WHPX; o prazo e a barra de progresso acompanham
-            end = time.time() + (3600 if slow else 300); unlinked = False
+            end = time.time() + (3600 if slow else 300); unlinked = False; last_diag = 0; last_hint = None; stuck = False
             # o nome do shm sai quando o primeiro quadro prova que QEMU e mguhost já o abriram (antes: 2 s fixos, e um QEMU lento não achava o objeto)
             while not self.stop_ev.is_set():
                 if self.q.poll() is not None: raise RuntimeError('o QEMU terminou (%s); veja logs/%s' % (self.q.returncode, 'qemu.log' if IS_WIN else 'console.log'))
@@ -340,17 +412,22 @@ class MguRuntime(runtime.Runtime):
                     self._ram_release()
                 if self.state == 'booting':
                     el = time.time() - self.t0
-                    self.pct = min(95, 15 + int(el * (0.12 if slow else 1.6))); self.step = 'Iniciando o HMI do iDrive 8' + (' (emulação TCG: pode levar vários minutos)' if slow else '')
+                    self.pct = min(95, 15 + int(el * (0.12 if slow else 1.6))); self.step = 'Iniciando o HMI do iDrive 8 (parece parado: veja logs/boot-diag.txt)' if stuck else 'Iniciando o HMI do iDrive 8' + (' (emulação TCG: pode levar vários minutos)' if slow else '')
+                    if time.time() - last_diag >= 30:      # onde o boot está de verdade + arquivo de diagnóstico
+                        last_diag = time.time(); st = self._boot_state(); hint = self._hint(st); self.write_diag()
+                        stuck = flat_seconds(st[0]['rss_kb']) >= 120
+                        if hint != last_hint: last_hint = hint; print('iDrive 8: %.0f s: %s' % (el, hint))
+                        if 'idemuwl' in st[0]['dead']: raise RuntimeError('o servidor de tela do guest (idemuwl) terminou e o HMI não tem onde desenhar; veja logs/boot-diag.txt')
                     if self.frame_seq() >= 2:
                         self._mark('running'); self.state = 'running'; self.pct = 100; self.step = ''
                         self._start_ssh()
                         self._start_sim()
-                    elif time.time() > end: raise RuntimeError('o HMI não desenhou em %d minutos; veja logs/console.log' % (60 if slow else 5))
+                    elif time.time() > end: raise RuntimeError('o HMI não desenhou em %d minutos; veja logs/boot-diag.txt e logs/console.log' % (60 if slow else 5))
                 else:
                     self.frame_seq(); self._car_state()
                 time.sleep(0.25)
         except Exception as e:
-            if not self.stop_ev.is_set(): self.err = str(e); self.state = 'error'; self._kill_children()
+            if not self.stop_ev.is_set(): self.err = str(e); self.state = 'error'; self.write_diag('erro: %s' % e); self._kill_children()
             else:                                  # parado durante o preparo: _prepare_ram pode ter criado o shm depois do _kill_children (GBs de RAM presos)
                 self._ram_release()
     def _kill_children(self):
