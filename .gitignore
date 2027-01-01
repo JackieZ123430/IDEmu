@@ -39,3 +39,4 @@ __pycache__/
 # Pacotes gerados (windows\Package.ps1, linux\package-linux.sh) e o Python embutido do pacote Windows
 /dist/
 /python/
+/tools/regression/refs/

@@ -68,6 +68,8 @@ def profile_for(env):
     touch = 0 if cd.get('hu_variant') == 'entrynav' else 1          # EntryNav: só o controlador, sem tela de toque
     p.update({'ZBE_35UP': 0, 'ZBE_TOUCH': touch, 'ZBE_TOUCH_SPELLER': touch, 'ZBE_TOUCH_BROWSER': touch,
               'ZBE_TOUCH_INTERACTIVE_MAP': touch, 'CID_TOUCH': 0})
+    # Controle da pressão dos pneus (RDC): sem isto as capabilities 0x4f91/0x4f93 (botão de pneus do Check Control) e 0x4f95/0x530c/0x53b1 (valores na tela) ficam falsas
+    p.update({'RDC': 1, 'RDC_SAFETY': 1, 'REIFENUEBERWACHUNG_RDC_RPA': 2, 'RDC_DRUCK_TEMP': 2, 'RDC_FORTSCHRITTSANZEIGE': 1})
     for k, v in (cd.get('extra') or {}).items():
         p[k] = v
     return p

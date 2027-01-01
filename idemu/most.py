@@ -229,6 +229,12 @@ class MostBridge(object):
                 self.send_most(MostMessage(m.src, m.dst, m.fblock, m.inst, m.func, MostMessage.OP_STATUS, data))
                 self.publish(m.fblock, m.func, data, m.inst)
                 self.car._sent[(m.fblock, m.inst, m.func)] = data
+        elif (m.fblock, m.inst) == MostCar.KOMBI and m.func in (0x203, 0x302) and self.car is not None and len(m.data) >= 2:
+            ident = _st.unpack('>H', m.data[:2])[0]        # CRequestCCMsg / CRequestCBSServiceHint: o HMI pede os detalhes da mensagem (0x200) ou do serviço (0x303) selecionado
+            fkt, data = (0x200, self.car.cc_detail(ident)) if m.func == 0x203 else (0x303, self.car.cbs_hint(ident))
+            if data is not None:
+                self.publish(m.fblock, fkt, data, m.inst)
+            self.send_most(MostMessage(m.src, m.dst, m.fblock, m.inst, m.func, MostMessage.OP_STATUS, m.data[:2]))
         elif m.fblock == 0xDA and m.op == MostMessage.OP_GET and self.car is not None and self.car.status_for(m.fblock, m.inst, m.func) is not None:
             self.send_most(MostMessage(m.src, m.dst, m.fblock, m.inst, m.func, MostMessage.OP_STATUS, self.car.status_for(m.fblock, m.inst, m.func)))   # Get de MapControl (0x222, 0x21E...)
         elif self.counts[k] <= 2:
@@ -375,6 +381,7 @@ class MostCar(object):
     def __init__(self, bridge):
         self.bridge = bridge
         self.can = None
+        self.lang = 'en'               # idioma dos textos que o Kombi manda (Check Control e serviços); o runtime põe o da codificação
         self.gps = None
         self.map = None
         self._map_scale = 2
@@ -548,6 +555,85 @@ class MostCar(object):
             return _st.pack('>HHBHh', 0, min(2399, el // 3600), el // 60 % 60, dist, 0)
         return None
 
+    # Check Control: alerta do cluster virtual (cluster.warnings) -> (id, {idioma: (título, detalhe)}). Os ids são do IDEmu, não os da BMW.
+    CC_TEXT = {
+        'belt_driver': (0x7001, {'pt': ('Cinto do motorista', 'Coloque o cinto de segurança.'), 'en': ("Driver's seat belt", 'Fasten the seat belt.')}),
+        'belt_passenger': (0x7002, {'pt': ('Cinto do passageiro', 'Coloque o cinto de segurança.'), 'en': ('Passenger seat belt', 'Fasten the seat belt.')}),
+        'parking_brake': (0x7003, {'pt': ('Freio de estacionamento', 'Solte o freio de estacionamento antes de dirigir.'), 'en': ('Parking brake', 'Release the parking brake before driving.')}),
+        'door': (0x7004, {'pt': ('Porta aberta', 'Feche todas as portas.'), 'en': ('Door open', 'Close all doors.')}),
+        'trunk': (0x7005, {'pt': ('Porta-malas aberto', 'Feche o porta-malas.'), 'en': ('Trunk open', 'Close the trunk.')}),
+        'hood': (0x7006, {'pt': ('Capô aberto', 'Pare e feche o capô.'), 'en': ('Hood open', 'Stop and close the hood.')}),
+        'coolant_hot': (0x7007, {'pt': ('Motor superaquecido', 'Pare com segurança e desligue o motor. Deixe esfriar.'), 'en': ('Engine overheating', 'Stop safely, switch off the engine and let it cool down.')}),
+        'fuel_low': (0x7008, {'pt': ('Reserva de combustível', 'Abasteça em breve.'), 'en': ('Fuel reserve', 'Refuel soon.')}),
+        'tire_low': (0x7009, {'pt': ('Pressão dos pneus baixa', 'Verifique e corrija a pressão dos pneus.'), 'en': ('Low tyre pressure', 'Check and correct the tyre pressure.')}),
+    }
+    # Serviços (CBS): id (1 e 2 acendem o motor e o freio dianteiro no carro 3D), nome, intervalo em km (None = só data), mês do vencimento (0 = só km), dica
+    CBS = ((1, {'pt': 'Óleo do motor', 'en': 'Engine oil'}, 15000, 6, {'pt': 'Próxima troca de óleo do motor.', 'en': 'Next engine oil change.'}),
+           (2, {'pt': 'Freio dianteiro', 'en': 'Front brakes'}, 40000, 0, {'pt': 'Próxima troca das pastilhas dianteiras.', 'en': 'Next front brake pad replacement.'}),
+           (3, {'pt': 'Fluido de freio', 'en': 'Brake fluid'}, None, 6, {'pt': 'Próxima troca do fluido de freio.', 'en': 'Next brake fluid change.'}),
+           (0x20, {'pt': 'Inspeção veicular', 'en': 'Vehicle inspection'}, None, 10, {'pt': 'Próxima inspeção veicular obrigatória.', 'en': 'Next statutory vehicle inspection.'}))
+
+    def _text(self, d):
+        return d['pt' if str(self.lang).startswith('pt') else 'en']
+
+    @staticmethod
+    def _mstr(t):
+        return b'\x02' + t.encode('utf-8') + b'\0'        # string MOST: 0x02 = UTF-8, terminada em zero
+
+    def _cc_active(self):
+        """Alertas ativos que viram mensagem de Check Control: [(id, cor, textos)]; cor 1 = vermelho, 2 = amarelo."""
+        if self.can is None:
+            return []
+        from . import cluster
+        v = {}
+        for n in cluster.SIGNALS:
+            x = self._sig(n, None)
+            if x is not None: v[n] = x
+        out = []
+        for name, level in cluster.warnings(v):
+            if level == 'info' or name not in self.CC_TEXT or (name == 'parking_brake' and v.get('vehicle_speed', 0) <= 3): continue
+            out.append((self.CC_TEXT[name][0], 1 if level == 'red' else 2, self._text(self.CC_TEXT[name][1])))
+        return out
+
+    def _cc_roll(self):
+        """CCCRolle (0x204): posX, posY (0, 0 = lista inteira) e registros u16 id | string <= 60 | u8<=2 | u8<=5 cor (1 vermelho, 2 amarelo, 3 OK, 0/5 branco). Sem registros = nenhuma mensagem."""
+        return b'\0\0' + b''.join(_st.pack('>H', i) + self._mstr(t[0]) + bytes((0, c)) for i, c, t in self._cc_active())
+
+    def cc_detail(self, ident):
+        """CNewCCMessage (0x200) com os detalhes de uma mensagem da lista: posX, posY | u8<=3 (0 = remover) | u16 id | u16 | u8<=5 cor | string <= 100 | string <= 512 |
+        u8<=2 tipo (0/1 = A/B abre o aviso na tela, 2 = C só preenche os detalhes) | bool."""
+        for i, c, t in self._cc_active():
+            if i == ident:
+                return b'\0\0\x01' + _st.pack('>HHB', i, 0, c) + self._mstr(t[0]) + self._mstr(t[1]) + b'\x02\0'
+        return None
+
+    def _cbs(self):
+        """Serviços do carro virtual: [(id, estado, nome, distância, data, ano-2000, mês, dica)]; estado 1 = vencido, 2 = próximo, 3 = OK."""
+        odo, now, out = self._sig('odometer'), time.localtime(), []
+        for i, name, step, month, hint in self.CBS:
+            st, way, date, y = 3, '', '', 0
+            if step:
+                left = step - int(odo) % step
+                way = '%d km' % (left // 100 * 100)
+                if left <= 1500: st = 2
+            if month:
+                y = now.tm_year + (1 if month <= now.tm_mon else 0)
+                if (y - now.tm_year) * 12 + month - now.tm_mon <= 1: st = 2
+                date = '%02d/%d' % (month, y)
+            out.append((i, st, self._text(name), way, date, y - 2000 if y else 0, month, self._text(hint)))
+        return out
+
+    def _cbs_list(self):
+        """CCBSDataServiceList (0x300): posX, posY e até 33 registros u16 id | u8<=4 estado | string <= 100 nome | string <= 24 distância | string <= 24 data | u8 ano-2000 | u8 mês."""
+        return b'\0\0' + b''.join(_st.pack('>HB', i, st) + self._mstr(n) + self._mstr(w) + self._mstr(d) + bytes((y, mo)) for i, st, n, w, d, y, mo, _h in self._cbs())
+
+    def cbs_hint(self, ident):
+        """CCBSServiceHint (0x303): posX, posY | u16 id | bool | u16 | u8<=4 estado | string <= 240 dica | string <= 24 distância | string <= 24 data."""
+        for i, st, _n, w, d, _y, _m, hint in self._cbs():
+            if i == ident:
+                return b'\0\0' + _st.pack('>HBHB', i, 0, 0, st) + self._mstr(hint) + self._mstr(w) + self._mstr(d)
+        return None
+
     def status_for(self, fblock, inst, fkt):
         """Bytes do Status de uma propriedade (ou None se ainda não sabemos montar)."""
         if (fblock, inst) in (self.NAV, self.NAVINFO):
@@ -558,6 +644,10 @@ class MostCar(object):
             data = self._kombi_status(fkt)
             if data is not None:
                 return data
+        if (fblock, inst) == self.KOMBI and fkt == 0x204:
+            return self._cc_roll()
+        if (fblock, inst) == self.KOMBI and fkt == 0x300 and self.can is not None:
+            return self._cbs_list()
         if (fblock, inst) == self.VEHICLE:
             # Tamanhos confirmados no HMI (/tmp/sizes.json); a SEMÂNTICA dos bytes ainda não foi confirmada na tela.
             if fkt == 0x621:                       # CCarSpeed2: u16 em 0,01 km/h (hipótese)
@@ -578,9 +668,17 @@ class MostCar(object):
                 return _st.pack('>HBBBB', k, k, k, k, k)
             if fkt == 0xc01:                       # CTyresStatus: u8 | u8<=15 | u8 | u8 | u8. CDevCarTpmStatusImpl so considera o RDC ativo se o 3o byte (b2) & 0xfc for um dos codigos
                                                    # 0x20/0x60/0x80/0xa0/0xa8/0xb0/0xb8/0xe0/0xe8 e o 4o (b3) != 0xff (senao o painel mostra "Controle da pressao dos pneus inoperante").
-                return bytes((0, 0, 0xa0, 0, 0))   # semantica de 0xa0 por hipotese (RDC ativo); o temporizador de 'sem dados' do TPM e neutralizado no guest (src/shim/hook.c)
-            if fkt == 0xc02:                       # CTyrePressure: 4 x u16 (FL, FR, RL, RR) em kPa (hipótese)
-                v = [max(0, min(0xFFFF, int(round(self._sig(n) * 100)))) for n in
+                return bytes((0, 0, 0xa0, 0x80, 0))   # semantica de 0xa0 por hipotese (RDC ativo); o temporizador de 'sem dados' do TPM e neutralizado no guest (src/shim/hook.c)
+            if fkt == 0xc18:                       # CTyreState: 12 bytes: 9 x u8, enum, u16. O 1o byte alimenta CDevCarTpmStatusImpl::updateStatus (0xd98d5c):
+                                                   # 0xfd -> estado interno 1, 0xfe -> 2 (os unicos que o gate de CDevCarTpmMeasurementsImpl (0xd9a9b4 via IDevCarTpmStatus slot 0x1c) aceita; <=0x64 e 0xff -> 0 e as pressoes viram 0xfffe).
+                return bytes((0xfd,)) + bytes(11)
+            if fkt == 0xc09:                       # CTyreTemperature: 4 x u16 (decoder 0x2464600); raw = graus C + 40 (raw 0 mostra -40 C na tela)
+                t = int(round(self._sig('outside_temp') or 20)) + 15    # sem sensor de pneu no CAN virtual: ambiente + 15 C de aquecimento
+                return _st.pack('>HHHH', *(max(0, min(0xFFFF, t + 40)),) * 4)
+            if fkt == 0xcfa:                       # CTargetTyrePressure: 4 x u16, bar*10 (getTargetTyrePressure 0xd9a43c multiplica por 0,1); so a tela ERFS usa
+                return _st.pack('>HHHH', 24, 24, 24, 24)
+            if fkt == 0xc02:                       # CTyrePressure: 4 x u16 (FL, FR, RL, RR) raw = bar*10 (o iDrive 6 mostra raw/10 'bar' no teste: 24 -> 2.4)
+                v = [max(0, min(0xFFFF, int(round(self._sig(n) * 10)))) for n in
                      ('tire_pressure_fl', 'tire_pressure_fr', 'tire_pressure_rl', 'tire_pressure_rr')]
                 return _st.pack('>HHHH', *v)
         if (fblock, inst) == self.POWER and fkt == 0xc10:   # CSyncMarker: 4 bytes; bit 4 do 4o byte = "chave no carro" (CDevApplicationAvailability::onSyncMarkerStatus -> bKeyInCar)
