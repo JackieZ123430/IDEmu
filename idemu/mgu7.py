@@ -1,7 +1,7 @@
 """iDrive 7 (MGU, x86-64 Linux): monta a raiz do RSE a partir da PSdZData e roda QEMU x86-64 (TCG) + glhost7.
 O HMI do banco traseiro (HmiMain3D, RSE_HIGH_LEFT) desenha pela ponte GL (ttyS1) e recebe toque pela serial ttyS0 (idemu-wl -> wl_pointer). Detalhes em docs/OUTRAS_GERACOES.md (parte 6)."""
 import glob, mmap, os, re, shutil, socket, struct, subprocess, sys, threading, time, zlib
-from . import runtime, coding7, ipc
+from . import runtime, coding7, ipc, car7
 
 IS_WIN = ipc.IS_WIN                  # Windows nativo: QEMU/glhost7 por TCP em 127.0.0.1, memória compartilhada nomeada, imagem com symlinks/modos num sidecar (ver docs/WINDOWS.md)
 EXE = runtime.EXE                    # '.exe' no Windows
@@ -497,7 +497,7 @@ class Mgu7Runtime(runtime.Runtime):
         if s is None: return
         self._con = s; log = open(os.path.join(self.logd, 'console.log'), 'wb'); tail = b''
         if self.mux is None:                      # o shell do guest (ttyS2) também fica em shell.sock e no SSH
-            self.mux = runtime.ConsoleMux(ipc.addr(self.run, 'shell.sock'), self._con_write); self.mux.start(); self._start_ssh(); self._start_sim()
+            self.mux = runtime.ConsoleMux(ipc.addr(self.run, 'shell.sock'), self._con_write); self.mux.start(); self._start_ssh(); self._start_sim(); self._start_car_feed()
         try:
             while not self.stop_ev.is_set():
                 d = s.recv(4096)
@@ -557,7 +557,15 @@ class Mgu7Runtime(runtime.Runtime):
                 k = d.find('echo ' + mark); d = d[d.find('\n', k) + 1:] if k >= 0 else d
                 return d.replace('\r', '').strip('\n')
         return d.replace('\r', '') if 'd' in dir() else ''
+    def _start_car_feed(self):
+        """CAN simulado -> HMI da tela central (campos do idemu-fakesvc); o banco traseiro (RSE) não tem esses serviços."""
+        if self.role != 'hu': return
+        f = getattr(self, 'car_feed', None)
+        if f: f.stop()
+        self.car_feed = car7.Car7Feeder(self); self.car_feed.start()
     def _kill_children(self):
+        f = getattr(self, 'car_feed', None)
+        if f: f.stop()
         if self._con is not None:
             try:
                 if IS_WIN: ipc.shutdown_close(self._con)       # no Windows o close() não acorda o recv() da thread do console
