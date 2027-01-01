@@ -29,7 +29,7 @@ case OP_glGenerateMipmap: glGenerateMipmapEXT(a[0]); break;
 case OP_glBindBuffer: do_bindbuffer(a[0],H(1,a[1])); break;
 case OP_glBindFramebuffer: glBindFramebufferEXT(a[0], H(2,a[1])); break;
 case OP_glBindRenderbuffer: glBindRenderbufferEXT(a[0], H(3,a[1])); break;
-case OP_glBindTexture: glBindTexture(TEXT(a[0]),H(0,a[1])); break;
+case OP_glBindTexture: glBindTexture(GLTEX(a[0]),H(0,a[1])); break;
 case OP_glUseProgram: glUseProgram(H(4,a[0])); break;
 case OP_glAttachShader: do_attach(a[0],a[1]); break;
 case OP_glDetachShader: do_detach(a[0],a[1]); break;

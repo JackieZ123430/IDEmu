@@ -38,6 +38,6 @@ cd /opt/hmi
 # IDEMU_HMI_ON (runtime, com 2 núcleos): "on -R 1" prende o HMI e suas threads no CPU0, como num núcleo só; os demais serviços usam o CPU1
 # IDEMU_NO_HMI=1 (depuração): não inicia o HMI — os serviços ficam sozinhos, sem o laço de reinício que satura a CPU
 if [ -z "$IDEMU_NO_HMI" ]; then
-while : ; do $IDEMU_HMI_ON /opt/hmi/bin/HmiMain3D -c=DSI,MOSTSubSystem -ro=/opt/hmi/data/ro/ -rw=/var/opt/hmi/data/rw/ -sp=/var/opt/hmi/data/rw/ -vp=/opt/hmi/data/ro/ -cp=/opt/hmi/data/ro/ -iba1=/mnt/data/iba/swe1/ -iba2=/mnt/data/iba/anim-all/swe2/ -h=${IDEMU_HMI_HEARTBEAT:-10000} -z=4 -os=0 > /var/hmi.log 2>&1; s=$?; echo "HMI exit status $s at $(date)" >> /var/hmi.exit; echo "IDEMU_HMI_EXIT $s" ; sleep 3; done &
+while : ; do $IDEMU_HMI_ON /opt/hmi/bin/HmiMain3D -c=DSI,MOSTSubSystem -ro=/opt/hmi/data/ro/ -rw=/var/opt/hmi/data/rw/ -sp=/var/opt/hmi/data/rw/ -vp=/opt/hmi/data/ro/ -cp=/opt/hmi/data/ro/ -iba1=/mnt/data/iba/swe1/ -iba2=/mnt/data/iba/anim-all/swe2/ -h=${IDEMU_HMI_HEARTBEAT:-10000} -z=4 -os=0 > /var/hmi.log 2>&1; s=$?; echo "HMI exit status $s at $(date)" >> /var/hmi.exit; echo "IDEMU_HMI_EXIT $s" ; if [ "$s" -ne 0 ]; then n=0; while read -r l && [ $n -lt 30 ]; do n=$((n+1)); echo "IDEMU_HMI_LOG $l"; done < /var/hmi.log; fi; sleep 3; done &
 fi
 echo IDEMU_STAGE up
