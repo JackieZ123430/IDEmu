@@ -110,6 +110,7 @@ IDE.LANG_DATA.ru = {
     "Starting the iDrive 7 HMI (takes a few minutes)": "Запуск HMI iDrive 7 (занимает несколько минут)",
     "Preparing the system memory": "Подготовка системной памяти",
     "Starting the renderer": "Запуск рендерера",
+    "Translating the firmware shaders": "Перевод шейдеров прошивки",
     "Starting the car system": "Запуск системы автомобиля",
     "Starting the iDrive 8 HMI": "Запуск HMI iDrive 8",
     "Reading the kernel and system": "Чтение ядра и системы",

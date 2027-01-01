@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Compila o QEMU 11.1.2 com a placa "cic" do IDEmu (CIC High, SH7785 / QNX 6.3) para Windows NATIVO (qemu-system-sh4.exe), no shell MINGW64 do MSYS2.
+# Compila o QEMU 11.1.2 com a placa "cic" do IDEmu (CIC High, SH7785 / QNX 6.3) para Windows NATIVO (qemu-system-sh4.exe), no shell UCRT64 do MSYS2.
 # Mesmo molde do build-arm-windows.sh: baixa o fonte oficial (o tarball é reaproveitado) para ~/idemu-qemu (QEMU_BUILD_DIR muda), mas extrai numa
 # árvore PRÓPRIA do SH-4 (sh4-src/), porque os patches do CIC mexem em arquivos comuns (accel/tcg, pflash) que o qemu-system-arm.exe não deve herdar.
 # Os patches são os de src/cic/build.sh (o mesmo script do macOS/Linux; no MSYS2 ele detecta o Windows e gera o .exe).
 # Normalmente chamado por windows/build-native.sh (que instala os pacotes do MSYS2 antes). Precisa de python (3.10+), ninja, glib2, pixman, make, gcc.
 set -euo pipefail
-[[ ${MSYSTEM:-} == MINGW64 ]] || { echo "ERRO: rode no shell 'MSYS2 MINGW64' (ou via windows/Build.ps1)." >&2; exit 1; }
+[[ ${MSYSTEM:-} == UCRT64 ]] || { echo "ERRO: rode no shell 'MSYS2 UCRT64' (ou via windows/Build.ps1)." >&2; exit 1; }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 W=${QEMU_BUILD_DIR:-$HOME/idemu-qemu}
 VER=11.1.2

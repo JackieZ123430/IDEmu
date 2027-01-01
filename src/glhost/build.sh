@@ -14,7 +14,7 @@ case "$(uname -s)" in
       host.c pngload.c -lglut -lGL -lpng -lm -o ../../bin/glhost
     ;;
   MINGW*|MSYS*)
-    # Windows nativo (shell MINGW64 do MSYS2): pacman -S mingw-w64-x86_64-{toolchain,freeglut,glew,libpng,pkgconf}
+    # Windows nativo (shell UCRT64 do MSYS2): pacman -S mingw-w64-ucrt-x86_64-{toolchain,freeglut,glew,libpng,pkgconf}
     FLAGS=$(pkg-config --cflags --libs freeglut glew 2>/dev/null || echo "-lfreeglut -lglew32 -lopengl32 -lglu32")
     "$CC" -std=gnu11 -O2 -Wno-deprecated-declarations -Wno-int-conversion -Wno-pointer-sign -Wno-implicit-function-declaration \
       -Wno-incompatible-pointer-types -Wno-builtin-declaration-mismatch \

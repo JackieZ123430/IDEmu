@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Compila o QEMU 11.1.2 com a placa omap5-uevm do IDEmu para Windows NATIVO (qemu-system-arm.exe), no shell MINGW64 do MSYS2.
+# Compila o QEMU 11.1.2 com a placa omap5-uevm do IDEmu para Windows NATIVO (qemu-system-arm.exe), no shell UCRT64 do MSYS2.
 # Não mexe em nenhum QEMU instalado: baixa o fonte oficial para ~/idemu-qemu (QEMU_BUILD_DIR muda) e compila num diretório à parte.
 # Normalmente chamado por windows/build-native.sh (que instala os pacotes do MSYS2 antes).
 set -euo pipefail
-[[ ${MSYSTEM:-} == MINGW64 ]] || { echo "ERRO: rode no shell 'MSYS2 MINGW64' (ou via windows/Build.ps1)." >&2; exit 1; }
+[[ ${MSYSTEM:-} == UCRT64 ]] || { echo "ERRO: rode no shell 'MSYS2 UCRT64' (ou via windows/Build.ps1)." >&2; exit 1; }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 W=${QEMU_BUILD_DIR:-$HOME/idemu-qemu}
 VER=11.1.2

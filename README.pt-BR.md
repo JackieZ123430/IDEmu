@@ -4,11 +4,23 @@ Emulador baseado em QEMU (placa OMAP5 personalizada) que roda o software **origi
 (QNX 6.5 + HmiMain3D) a partir dos pacotes SWFL do PSDZData, com interface gráfica própria, rotor iDrive,
 barramento CAN virtual, GPS simulado e acesso SSH ao console da head unit virtual.
 
+## Novidades da v0.3.0
+
+![IDEmu 0.3](docs/screenshots/v0.3.0/hero.png)
+
+* **iDrive 5 e 6 com as cores certas.** Até a v0.2.0 o pacote adivinhava os shaders do carro pelo nome. Agora o IDEmu traduz os do seu próprio firmware na primeira partida.
+* **iDrive 6:** pressão e temperatura dos pneus, Check Control e serviços necessários, com os dados do carro virtual.
+* **iDrive 7 e CIC reagem ao CAN simulado:** Check Control no iDrive 7, computador de bordo no CIC.
+
+![Cores do iDrive 5 antes e depois](docs/screenshots/v0.3.0/colours.png)
+
+macOS: v0.3.0. Windows: ainda v0.2.0, enquanto o pacote novo é compilado e conferido. Lista completa e limites: [CHANGELOG.md](CHANGELOG.md).
+
 ## Download
 
 <p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Baixar para macOS (Apple Silicon)" src="https://img.shields.io/badge/Baixar-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Baixar para Windows (x64)" src="https://img.shields.io/badge/Baixar-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.3.0/IDEmu-macos-arm64.zip"><img alt="Baixar para macOS (Apple Silicon)" src="https://img.shields.io/badge/Baixar-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.2.0/IDEmu-windows-x64.zip"><img alt="Baixar para Windows (x64)" src="https://img.shields.io/badge/Baixar-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 </p>
 
 Todas as versões em [Releases](https://github.com/herrbimmer/IDEmu/releases). Os pacotes trazem só o programa e os binários do QEMU/renderizadores. **Nenhum firmware, imagem ou dado da BMW vai junto**: use os seus próprios pacotes (veja [NOTICE](NOTICE)).
@@ -123,9 +135,9 @@ com código de saída) → velocidade e consumo do CAN virtual aparecendo no til
 V850 virtual: o `io-ipc` e o `watchdog5-omap` originais já conversam com ele (aba V850; canais 0, 25 e 26). O `most` roda como servidor MOST local e o V850 registra os dispositivos do carro (Kombi, Vehicle); a **velocidade e o consumo médios do CAN virtual já aparecem no tile "Meu Veículo"** (`docs/V850.md`).
 Toque na tela (clicar e arrastar) funciona no iDrive 5, 6 e 8 (`docs/TOQUE.md`).
 A aba **Cluster e HUD** (iDrive 5 e 6) desenha o painel de instrumentos e o HUD com o CAN e o GPS virtuais (`docs/CLUSTER_HUD.md`). Em Novo ambiente, cada versão do iDrive mostra o seu nível de funcionalidade e você escolhe a pasta onde a VM fica.
-Ainda **não** feito: as demais grandezas do carro no HMI (pneus, câmbio, combustível…),
+Ainda **não** feito: as demais grandezas do carro no HMI (pneus, Check Control e serviços já chegam no iDrive 6),
 mapa e rota (o PSdZData não traz dados de mapa), áudio, rede no guest, pen drive virtual (`docs/PENDRIVE.md`).
-**CIC** (High, SH-4/QNX 6.3) também está no assistente: mostra a interface real do HMI e aceita rotor, aperto, inclinação e as teclas do controlador; o HMI fala o idioma do ambiente (12 idiomas) (`docs/CIC.md`).
+**CIC** (High, SH-4/QNX 6.3) também está no assistente: mostra a interface real do HMI e aceita rotor, aperto, inclinação e as teclas do controlador; o HMI fala o idioma do ambiente (12 idiomas) e mostra o relógio (hora do seu computador) e o computador de bordo (autonomia, consumo e velocidade média do CAN virtual) (`docs/CIC.md`).
 **CIC, iDrive 7 e 8** também são gerações do assistente. Para elas o app lista os arquivos SWFL exigidos (com o nome exato): você copia o nome e escolhe o arquivo, escolhe vários de uma vez, ou aponta uma pasta e o app acha sozinho; a PSdZData inteira também serve. Os escolhidos ficam como links em `packages/swe/swfl`. (Elas lêem os arquivos direto da PSdZData; ver `docs/OUTRAS_GERACOES.md`): o iDrive 7 mostra a tela central ou a do banco traseiro, com toque, rotor, botões e editor de codificação (o iDrive 8 também tem o editor, com 1.264 parâmetros); o primeiro boot leva ≈ 2 min e os seguintes ≈ 1 s (snapshot).
 Só uma versão do HMI foi validada. Detalhes em `docs/ARQUITETURA.md`.
 
@@ -139,4 +151,4 @@ A tela Mapa do HMI mostra um mapa desenhado pelo IDEmu, que segue o GPS virtual.
 A aba **Celular** (tela Execução) liga uma página para o celular, na mesma rede Wi-Fi: ele vira a tela, o toque, o rotor e os botões da head unit, e o GPS do carro (posição do celular). Protegido por PIN. Bluetooth, CarPlay e Android Auto não existem na head unit emulada. Ver `docs/CELULAR.md`.
 
 ## Outras gerações
-iDrive 5 roda com os mesmos pacotes do iDrive 6, ainda com quedas do HMI nos menus de navegação: escolha a geração ao criar o ambiente. Ambientes antigos precisam ser recompilados antes. iDrive 8 roda com a interface real, toque e rotor: escolha **iDrive 8** em Novo ambiente (sem mapa nem sinais do carro). iDrive 7 mostra a tela central (HU) ou a do banco traseiro (RSE), com toque, rotor, botões e editor de codificação, sem mapa, mídia nem sinais do carro. CIC (CIC High, SH-4A) mostra a interface real do HMI no app, ainda sem rotor nem teclas (`docs/CIC.md`). O toque funciona no iDrive 5, 6 e 8. Ver `docs/OUTRAS_GERACOES.md`.
+iDrive 5 roda com os mesmos pacotes do iDrive 6, ainda com quedas do HMI nos menus de navegação: escolha a geração ao criar o ambiente. Ambientes antigos precisam ser recompilados antes. iDrive 8 roda com a interface real, toque e rotor: escolha **iDrive 8** em Novo ambiente (sem mapa nem sinais do carro). iDrive 7 mostra a tela central (HU) ou a do banco traseiro (RSE), com toque, rotor, botões, editor de codificação e avisos do Check Control vindos do CAN virtual (portas, combustível baixo), sem mapa nem mídia. CIC (CIC High, SH-4A) mostra a interface real do HMI no app, com rotor, teclas do controlador, relógio e computador de bordo (`docs/CIC.md`). O toque funciona no iDrive 5, 6 e 8. Ver `docs/OUTRAS_GERACOES.md`.

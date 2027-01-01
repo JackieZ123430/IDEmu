@@ -108,6 +108,7 @@ IDE.LANG_DATA.de = {
     "Starting the iDrive 7 HMI (takes a few minutes)": "iDrive-7-HMI wird gestartet (dauert einige Minuten)",
     "Preparing the system memory": "Systemspeicher wird vorbereitet",
     "Starting the renderer": "Renderer wird gestartet",
+    "Translating the firmware shaders": "Firmware-Shader werden übersetzt",
     "Starting the car system": "Fahrzeugsystem wird gestartet",
     "Starting the iDrive 8 HMI": "iDrive-8-HMI wird gestartet",
     "Reading the kernel and system": "Kernel und System werden gelesen",

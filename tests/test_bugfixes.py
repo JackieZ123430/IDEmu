@@ -34,13 +34,14 @@ class MostTest(unittest.TestCase):
     def test_stop_encerra_threads_e_fecha_o_log(self):
         class Can:
             def signals(self): return {}
+        before = set(threading.enumerate())                 # só os threads deste enlace: outros testes do processo podem ter os seus
         self.link.bridge.car.attach_can(Can())
         self.link.bridge._enqueue(b'\x00')                  # cria o thread most-tx
-        time.sleep(0.3)
-        names = lambda: {t.name for t in threading.enumerate()}
-        self.assertTrue({'most-car', 'most-tx'} <= names())
-        self.link.stop(); time.sleep(0.6)
-        self.assertFalse({'most-car', 'most-tx'} & names())
+        mine = [t for t in set(threading.enumerate()) - before if t.name in ('most-car', 'most-tx')]
+        self.assertEqual(sorted(t.name for t in mine), ['most-car', 'most-tx'])
+        self.link.stop()
+        for t in mine: t.join(20)
+        self.assertFalse([t.name for t in mine if t.is_alive()])
         self.assertIsNone(self.link._logf)
         self.link.log('depois de parar')                     # não pode levantar exceção
 

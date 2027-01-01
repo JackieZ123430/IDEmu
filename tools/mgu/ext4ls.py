@@ -44,6 +44,10 @@ class E4:
             for p in ptr[:12]: blks.append(p)
             if ptr[12]:
                 ib=s.rd(ptr[12]*s.bs,s.bs); blks+=list(struct.unpack('<%dI'%(s.bs//4),ib))
+            if ptr[13]:      # indireção dupla (arquivos acima de ~4 MB em blocos de 4 KB)
+                n=s.bs//4
+                for q in struct.unpack('<%dI'%n,s.rd(ptr[13]*s.bs,s.bs)):
+                    blks+=list(struct.unpack('<%dI'%n,s.rd(q*s.bs,s.bs))) if q else [0]*n
             for i,p in enumerate(blks):
                 if p and i*s.bs<sz:
                     b=s.rd(p*s.bs,s.bs)[:sz-i*s.bs]; out[i*s.bs:i*s.bs+len(b)]=b

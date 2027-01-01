@@ -1,0 +1,102 @@
+name: windows-package
+
+# Builds the real Windows package (QEMU, renderers, DLLs, embedded Python) without a Windows PC. No BMW firmware is used or needed.
+# The zip is an artifact of the run: nothing is published. Booting a head unit still has to be tried on a PC with a GPU (docs/WINDOWS_SMOKE.md).
+on:
+  push:
+    branches: ['release/**']
+  workflow_dispatch:
+    inputs:
+      binaries_run:
+        description: Take the compiled programs from this earlier run instead of building them (only if src/ and tools/qemu did not change since)
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ !inputs.binaries_run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [core, cic, mgu7, mgu8]
+    name: build ${{ matrix.step }}
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: MSYS2 packages
+        shell: pwsh
+        run: ./windows/Build.ps1 -Step deps
+      - name: Build
+        shell: pwsh
+        run: ./windows/Build.ps1 -Step ${{ matrix.step }}
+      - name: List what was built
+        shell: pwsh
+        run: Get-ChildItem bin -Recurse -File | Select-Object Length, FullName | Format-Table -AutoSize | Out-String -Width 200
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.step }}
+          path: bin/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.binaries_run) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: bin
+          merge-multiple: true
+          run-id: ${{ inputs.binaries_run || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Every program is there and starts without MSYS2
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($f in 'glhost', 'glhost7', 'mguhost', 'qemu-system-arm', 'qemu-system-sh4', 'qemu-system-x86_64', 'qemu-system-aarch64') {
+            if (-not (Test-Path "bin\$f.exe")) { throw "missing bin\$f.exe" }
+          }
+          foreach ($a in 'arm', 'sh4', 'x86_64', 'aarch64') {
+            & ".\bin\qemu-system-$a.exe" --version; if ($LASTEXITCODE) { throw "qemu-system-$a does not start ($LASTEXITCODE)" }
+          }
+          if (-not ((& .\bin\qemu-system-arm.exe -machine help) -match 'omap5-uevm')) { throw 'omap5-uevm board missing' }
+          if (-not ((& .\bin\qemu-system-sh4.exe -machine help) -match 'cic')) { throw 'cic board missing' }
+      - name: Package
+        shell: pwsh
+        run: ./windows/Package.ps1
+      - name: Check the package for firmware-derived data
+        run: python tools/release/check_release_zip.py dist/IDEmu-windows-x64.zip
+      - name: The packaged program answers
+        shell: pwsh
+        run: |
+          Expand-Archive dist/IDEmu-windows-x64.zip -DestinationPath dist/unz
+          Push-Location dist/unz
+          $p = Start-Process ./python/python.exe -ArgumentList '-m', 'idemu', 'gui', '--port', '8799', '--no-browser' -PassThru
+          $ok = $false
+          foreach ($i in 1..30) { Start-Sleep 1; try { $r = Invoke-RestMethod http://127.0.0.1:8799/api/run/status; $ok = $r.state -eq 'stopped'; if ($ok) { break } } catch { } }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Pop-Location
+          if (-not $ok) { throw 'the server of the packaged program did not answer' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IDEmu-windows-x64
+          path: dist/IDEmu-windows-x64.zip
+          compression-level: 0
+          retention-days: 30

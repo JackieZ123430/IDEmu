@@ -2,6 +2,8 @@
 import os, struct, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from idemu import mgu7
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from isolated_run import setUpModule, tearDownModule  # noqa: E402,F401
 
 
 class FrameTest(unittest.TestCase):
@@ -19,6 +21,13 @@ class FrameTest(unittest.TestCase):
             self.assertEqual((seq, w, h, len(rgb)), (7, 4, 3, 36))
             self.assertEqual(rgb[:6], px[0:3] + px[4:7])
             png, s = rt.screen_png(); self.assertEqual((png[:8], s), (b'\x89PNG\r\n\x1a\n', 7))
+
+    def test_frame_stuck_in_writing(self):
+        """glhost7 parado no meio de um quadro: sem quadro agora (a tela pede de novo), e não um erro 500."""
+        with tempfile.TemporaryDirectory() as tmp:
+            rt, _ = self.rt_with_frame(tmp, 4, 3, 7)
+            with open(rt.frame_path, 'r+b') as f: f.seek(12); f.write(struct.pack('<i', 8))
+            self.assertEqual((rt.frame_bytes(), rt.frame_rgba(), rt.screen_png()), (None, None, (None, 0)))
 
     def test_no_frame_yet(self):
         with tempfile.TemporaryDirectory() as tmp:

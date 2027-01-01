@@ -63,6 +63,10 @@ class V850Tests(unittest.TestCase):
         self.link = v850.V850Link(self.path, os.path.join(self.dir, 'v850.log'))
         self.link.start()
         self.guest.accept()
+        # accept() volta antes de a thread do link guardar o socket: um quadro enviado nesse intervalo se perdia (sock None)
+        end = time.time() + 5
+        while not self.link.stats['connected'] and time.time() < end:
+            time.sleep(0.01)
 
     def tearDown(self):
         self.link.stop()
@@ -214,6 +218,7 @@ class V850Tests(unittest.TestCase):
                 self.sent.append(frame)
         link = Link()
         b = most.MostBridge(link)
+        self.addCleanup(b.stop)
         b.subs[(0xCD, 3)] = {0x20b: 0x100}
         os.environ['IDEMU_MOST_RATE'] = '1000'
         try:
@@ -235,6 +240,7 @@ class V850Tests(unittest.TestCase):
             def log(self, *a): pass
             def send(self, chan, frame): pass
         b = most.MostBridge(Link())
+        self.addCleanup(b.stop)
         sent = []
         b.send_most = sent.append
         notif = most.MostMessage(0x100, 0x200, 0x52, 0, 1, most.MostMessage.OP_SET, bytes((1, 1, 0, 0x0C, 0xEC)))
@@ -253,6 +259,7 @@ class V850Tests(unittest.TestCase):
             def log(self, *a): pass
             def send(self, chan, frame): pass
         b = most.MostBridge(Link())
+        self.addCleanup(b.stop)
         sent = []
         b.send_most = sent.append
         def frame(m):
@@ -333,6 +340,28 @@ class V850Tests(unittest.TestCase):
         finally:
             del os.environ['IDEMU_KOMBI_SKIP']
 
+    def test_check_control_and_services(self):
+        """Kombi 0x204/0x200 (Check Control) e 0x300/0x303 (serviços): saem do CAN virtual, com os layouts lidos no HmiMain3D."""
+        class FakeCan(object):
+            vals = {'terminal_state': 69, 'odometer': 45230, 'fuel_level': 31}
+            def get_signal(self, n): return self.vals.get(n)
+        car = self.link.bridge.car
+        car.can, car.lang = FakeCan(), 'pt_BR'
+        self.assertEqual(car.status_for(0xE0, 0, 0x204), b'\0\0')                    # carro sem alertas: lista vazia
+        FakeCan.vals.update(door_driver=1, fuel_level=5, parking_brake=1)             # freio de mão parado não é mensagem
+        self.assertEqual(car.status_for(0xE0, 0, 0x204), b'\0\0' + struct.pack('>H', 0x7004) + b'\x02Porta aberta\0\0\x01'
+                         + struct.pack('>H', 0x7008) + '\x02Reserva de combustível\0\0\x02'.encode())
+        self.assertEqual(car.cc_detail(0x7008), b'\0\0\x01' + struct.pack('>HHB', 0x7008, 0, 2) + '\x02Reserva de combustível\0\x02Abasteça em breve.\0\x02\0'.encode())
+        self.assertIsNone(car.cc_detail(0x7001))                                      # mensagem que não está na lista
+        cbs = car.status_for(0xE0, 0, 0x300)
+        self.assertTrue(cbs.startswith('\0\0\0\x01\x03\x02Óleo do motor\0\x0214700 km\0'.encode()))
+        FakeCan.vals['odometer'] = 44000                                              # faltam 1000 km: "próximo" (amarelo)
+        self.assertEqual(car.status_for(0xE0, 0, 0x300)[4], 2)
+        self.assertEqual(car.cbs_hint(2)[:8], b'\0\0' + struct.pack('>HBHB', 2, 0, 0, 3)); self.assertIsNone(car.cbs_hint(99))
+        for texts in [t for _i, t in car.CC_TEXT.values()]:
+            for title, detail in texts.values():
+                self.assertLessEqual(len(title.encode()), 58); self.assertLessEqual(len(detail.encode()), 510)      # limites do HMI (60 na lista, 512 no detalhe)
+
     def test_car_feed_vehicle_payloads(self):
         """Vehicle (0x05/0): pneus, câmbio, marcha à ré, velocidade e terminal vindos do CAN virtual."""
         class FakeCan(object):
@@ -347,11 +376,16 @@ class V850Tests(unittest.TestCase):
         self.assertEqual(car.status_for(0x05, 0, 0x21f), bytes((12, 1, 0)))     # 1o byte 6..13 = estado do terminal lido pelo CDevCarClamp (12 = KL 15)
         self.assertTrue(all(b <= 15 for b in car.status_for(0x05, 0, 0x21f)))     # o HMI rejeita > 15
         self.assertEqual(car.status_for(0x05, 0, 0x224), struct.pack('>HBBBB', 1, 1, 1, 1, 1))
-        self.assertEqual(car.status_for(0x05, 0, 0xc02), struct.pack('>HHHH', 240, 250, 260, 270))
+        self.assertEqual(car.status_for(0x05, 0, 0xc02), struct.pack('>HHHH', 24, 25, 26, 27))   # bar*10: a tela mostra raw/10
+        self.assertEqual(car.status_for(0x05, 0, 0xc09), struct.pack('>HHHH', *[(FakeCan.vals.get('outside_temp') or 20) + 55] * 4))
+        self.assertEqual(car.status_for(0x05, 0, 0xcfa), struct.pack('>HHHH', 24, 24, 24, 24))   # pressão recomendada, bar*10
+        for f in (0xcfb, 0xcfc, 0xcfd): self.assertEqual(car.status_for(0x05, 0, f), bytes(12))   # descrição dos pneus, não pressões
+        self.assertEqual(len(car.status_for(0x05, 0, 0xc18)), 12)
+        self.assertEqual(car.status_for(0x05, 0, 0xc18)[0], 0xfd)   # 1o byte 0xfd/0xfe abre o gate de CDevCarTpmMeasurementsImpl::update
         FakeCan.vals['gear_position'] = 3
         self.assertEqual(car.status_for(0x05, 0, 0x22c), b'\x00')
         self.assertIsNone(car.status_for(0x05, 0, 0x777))
-        self.assertEqual(car.status_for(0x05, 0, 0xc01), bytes((0, 0, 0xa0, 0, 0)))   # b2 = codigo de RDC ativo (CDevCarTpmStatusImpl)
+        self.assertEqual(car.status_for(0x05, 0, 0xc01), bytes((0, 0, 0xa0, 0x80, 0)))   # b3 = qualificador valido; b2 = codigo de RDC ativo (CDevCarTpmStatusImpl)
         self.assertIsNone(car.status_for(0xE0, 0, 0x200))        # evento: um payload aceito pelo HMI viraria uma mensagem CC falsa (derruba o HMI)
         self.assertIsNone(car.status_for(0xE0, 0, 0x303))
         self.assertEqual(car.status_for(0xD1, 2, 0xc10), bytes((0, 0, 0, 0x10)))   # chave no carro (bKeyInCar=1 no HMI)

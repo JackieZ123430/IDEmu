@@ -52,7 +52,7 @@ if (-not (Test-Path $bash)) {
 # o caminho do script no formato do MSYS2: C:\a\b -> /c/a/b
 $script = [regex]::Replace((Join-Path $Repo 'windows\build-native.sh').Replace('\', '/'), '^([A-Za-z]):', { param($m) '/' + $m.Groups[1].Value.ToLower() })
 
-$env:MSYSTEM = 'MINGW64'
+$env:MSYSTEM = 'UCRT64'
 $env:CHERE_INVOKING = '1'
 $env:MSYS2_PATH_TYPE = 'minimal'
 $env:QEMU_JOBS = "$Jobs"

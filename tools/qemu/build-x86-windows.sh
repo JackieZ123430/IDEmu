@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila o QEMU 11.1.2 x86-64 do IDEmu (iDrive 7) para Windows NATIVO, no shell MINGW64 do MSYS2: o QEMU oficial mais o dispositivo `idemu-shm`
+# Compila o QEMU 11.1.2 x86-64 do IDEmu (iDrive 7) para Windows NATIVO, no shell UCRT64 do MSYS2: o QEMU oficial mais o dispositivo `idemu-shm`
 # (memória compartilhada guest <-> glhost7, versão Windows: mapeamento nomeado + memory_region_init_ram_ptr) e a correção de migração do `sdhci-pci`.
 # Resultado: bin/qemu-system-x86_64.exe + bin/qemu-share/ (BIOS, VGA, linuxboot: o IDEmu passa `-L bin/qemu-share`) + as DLLs do MinGW em bin/.
 #
@@ -8,9 +8,9 @@
 #   QEMU_JOBS        compilações em paralelo (padrão: nproc)
 #   IDEMU_X86_WHPX   0 = não liga o WHPX; padrão: liga se os cabeçalhos do mingw-w64 o permitirem (aceleração do Windows Hypervisor Platform; só usada com IDEMU_MGU7_ACCEL=whpx)
 #   IDEMU_X86_IMG=1  também compila qemu-img.exe (precisa para o boot rápido do iDrive 7, que no Windows vem desligado); só vale na primeira configuração
-# Pacotes do MSYS2 (windows/build-native.sh deps instala): mingw-w64-x86_64-{toolchain,ninja,pkgconf,python,glib2,pixman} + base-devel curl tar xz.
+# Pacotes do MSYS2 (windows/build-native.sh deps instala): mingw-w64-ucrt-x86_64-{toolchain,ninja,pkgconf,python,glib2,pixman} + base-devel curl tar xz.
 set -euo pipefail
-[[ ${MSYSTEM:-} == MINGW64 ]] || { echo "ERRO: rode no shell 'MSYS2 MINGW64'." >&2; exit 1; }
+[[ ${MSYSTEM:-} == UCRT64 ]] || { echo "ERRO: rode no shell 'MSYS2 UCRT64'." >&2; exit 1; }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 W=${QEMU_BUILD_DIR:-$HOME/idemu-qemu}
 VER=11.1.2
@@ -76,7 +76,7 @@ for f in bios-256k.bin vgabios-stdvga.bin linuxboot_dma.bin kvmvapic.bin; do
 done
 # DLLs do MinGW de que os .exe dependem (opengl32.dll e as do Windows ficam de fora)
 for exe in "${TARGETS[@]}"; do
-  ldd "$ROOT/bin/$exe" | awk '/\/mingw64\//{print $3}' | sort -u | while read -r d; do cp -u "$d" "$ROOT/bin/"; done
+  ldd "$ROOT/bin/$exe" | awk '/\/ucrt64\//{print $3}' | sort -u | while read -r d; do cp -u "$d" "$ROOT/bin/"; done
 done
 out=$("$ROOT/bin/qemu-system-x86_64.exe" -device help 2>&1 || true)
 if grep -q idemu-shm <<<"$out"; then echo "ok: bin/qemu-system-x86_64.exe com o dispositivo idemu-shm"

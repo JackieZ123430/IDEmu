@@ -1,7 +1,7 @@
 // glhost7: renderizador no Mac para o iDrive 7. Recebe o fluxo EGL/GLES3 do guest (gles_guest.c) por um socket
 // unix do QEMU (ttyS1), executa em OpenGL 4.1 core (CGL, fora da tela) e grava cada quadro em <saida>/frame.rgba.
 // Uso: glhost7 <socket do QEMU | shm:/nome> <pasta de saída> [--replay arquivo]
-// Windows (MSYS2 MINGW64, ver build-windows.sh): o mesmo renderizador com contexto WGL 4.1 core numa janela oculta (GLEW), anel em memória compartilhada
+// Windows (MSYS2 UCRT64, ver build-windows.sh): o mesmo renderizador com contexto WGL 4.1 core numa janela oculta (GLEW), anel em memória compartilhada
 // NOMEADA do Windows ("shm:/nome" -> "Local\nome", criada pelo QEMU), socket do QEMU = TCP "127.0.0.1:porta", quadro em frame.rgba mapeado por CreateFileMapping,
 // e sem sinais: o fim da gravação do fluxo (SIGUSR1 no macOS) é pedido pelo arquivo <GLHOST7_REC>.stop.
 #define GL_SILENCE_DEPRECATION 1

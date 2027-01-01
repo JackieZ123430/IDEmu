@@ -110,6 +110,7 @@ IDE.LANG_DATA.tr = {
     "Starting the iDrive 7 HMI (takes a few minutes)": "iDrive 7 HMI başlatılıyor (birkaç dakika sürer)",
     "Preparing the system memory": "Sistem belleği hazırlanıyor",
     "Starting the renderer": "Oluşturucu başlatılıyor",
+    "Translating the firmware shaders": "Ürün yazılımı gölgelendiricileri çevriliyor",
     "Starting the car system": "Araç sistemi başlatılıyor",
     "Starting the iDrive 8 HMI": "iDrive 8 HMI başlatılıyor",
     "Reading the kernel and system": "Çekirdek ve sistem okunuyor",

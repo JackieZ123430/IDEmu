@@ -294,3 +294,32 @@ Cuidado ao depurar: `echo ... > /run/fakesvc.ctl` **trava o shell** do guest qua
 tipos de cada campo). Campos que valem tentar: `TPMS.statusTyrePressure`/`statusTyreTemperature` (4 × UInt16), `CDS.statusGearIndicator`, `statusEngineSpeed2`, `statusHandBrake`,
 `statusEngineTemperature`, `KombiIF.timeDateUTC`. Falta saber a escala e em que tela do HMI aparecem (o toque na tela central depende da codificação, e as setas do controlador não
 saíram do cartão MEDIA no teste). Obtenha o JSON com `ssh ... cat /etc/oap/someip/someip-interfaces.json` (o leitor `ext4ls.py` devolve zeros no fim desse arquivo).
+
+## CAN simulado → HMI do iDrive 7 (tela central), 2026-12-19
+`idemu/car7.py` leva sinais da aba CAN (`vehicle_speed`, `engine_rpm`, `coolant_temp`, `parking_brake`, cintos, pressões, `fuel_level`, `fuel_consumption`, `odometer`) ao HMI pelo FIFO do `idemu-fakesvc`:
+a cada segundo o `Car7Feeder` (iniciado por `Mgu7Runtime._start_car_feed`) serializa os campos que mudaram e manda `set <campo> <hex>` pelo console do guest (`printf ... 1<>/run/fakesvc.ctl`; `>` travaria o shell se o fakesvc não existisse). Campos: `statusCarSpeed2`,
+`statusEngineSpeed2`, `statusEngineTemperature`, `statusHandBrake`, `statusBeltContacts2`, `statusTyrePressure`, `statusRangeTankStatus`; todos já estão em `FAKE_SERVICES`, então a imagem não muda.
+* **Medido (boot a frio, idrive-7-tela-central):** o fakesvc aplica os `set` (`[fs] set statusCarSpeed2 (2 bytes)`, `statusRangeTankStatus (10 bytes)` no `/tmp/fakesvc.log`). O HMI assina (`subscribe ... evento`) a velocidade (`b519` 0x8008), o freio de mão (`b513` 0x8024)
+  e o tanque/autonomia (`b51b` 0x801d); **não** assina rotação, temperatura do motor, cintos nem pressão dos pneus (esses campos são enviados mesmo assim, sem efeito).
+* **Não medido:** nenhum efeito visível na tela. A escala dos valores (velocidade ×100, temperatura +48, pressão em kPa, litros no tanque) é a mais provável, mas não foi conferida; a tela ficou lenta e não cheguei ao menu CAR. Temperatura externa, marcha e portas não têm campo nos serviços já oferecidos
+  (a velocidade externa e as portas devem estar nos serviços que o `FAKE_SERVICES` ainda não inclui).
+* `tools/mgu/ext4ls.py` não lia arquivos com indireção dupla (acima de ~4 MB com blocos de 4 KB): o `someip-interfaces.json` (4,8 MB) saía truncado, com zeros no fim. Corrigido.
+* Para testar sem refazer a imagem: o carimbo (`mgu7/stamp`) de uma árvore diferente faz `image_ready()` dar falso; um script local pode trocar `mgu7.image_ready` por `lambda: True` só para o teste.
+
+
+### iDrive 7: onde o HMI consome os campos do carro, 2026-12-20
+Medido no `HmiMain3D` do HU (símbolos do binário) e no emulador, na segunda rodada:
+* **Quem consome:** velocidade (`CarSpeed2`) → `CDevCarVehicleState` (bloqueio por velocidade, "speedlock"), `CDevCarPersonalisation`, `CDevTpmStatus`, `CCombustionStatus`, `CDevCarTrailerMode`; freio de mão → `CDevCarVehicleState` (`HandBrakeActive/GearboxP/GearboxN`, regras `SPEEDLOCK_CAR_STANDSTILL_handbrake[_and/or_gearbox_p]`);
+  tanque/autonomia (`RangeTankStatus`) → `CDevCarOnBoardComputer`. Odometria, temperatura externa e marcha não têm consumidor nos serviços já oferecidos.
+* **Telas abertas (CAR → Driving information → Journey data; CAR → Vehicle status):** *Journey data* mostra só o gráfico de consumo vazio (e o texto "Values since Start of journey (%0)" sem preencher): vem de outro serviço, não do tanque/autonomia. *Vehicle status* tem só *Check Control* e *Service requirements*. Autonomia, velocidade e quilometragem **não aparecem em nenhuma dessas telas**; com o valor enviado (`set statusRangeTankStatus` confirmado no log do fakesvc) nada mudou. O bloqueio por velocidade (teclado/vídeo) não foi exercitado.
+* **Conclusão (atualizada em 2026-12-21):** esses campos chegam ao HMI sem efeito visível, mas o **Check Control** tem (abaixo); o nível `can` do iDrive 7 passou a `half`.
+* **Check Control a partir do CAN (`idemu/car7.py`, sem refazer a imagem):** visto na tela mudando só o CAN: porta aberta + 5 l no tanque = contador 2 no topo; porta fechada = 1; tanque com 40 l = 0. A lista em CAR → Vehicle status → Check Control
+  mostrou "Door open" e "Fuel low". Capô, porta-malas, pneus, motor e freio de mão usam o mesmo caminho e têm teste, mas **não foram vistos na tela**, nem os textos em português e alemão.
+  O HMI ignora a primeira lista vazia e perde a lista recebida enquanto inicia: por isso cada mudança é enviada duas vezes (2 s) e repetida a cada 15 s enquanto há aviso.
+* **Plano para ir além (exige refazer `mgu7/root.img`, compartilhada; não feito, precisa da aprovação do usuário):**
+  1. oferecer em `FAKE_SERVICES` o `0xb07a` (ConsumptionHistory3: gráfico de *Journey data*) e o `0x1535` (EnvironmentalInformation: temperatura externa);
+  2. em `src/mgu/fakesvc.c`, aumentar o `MAXV` (96) e o buffer de controle de 200 caracteres, que hoje só deixam passar 1 ou 2 avisos por vez;
+  3. no serviço `b011`, responder a `requestCCMessage` (1) e `requestDefaultSymbols` (15), para o texto detalhado e os símbolos;
+  4. refazer a imagem numa cópia e só trocar a compartilhada com os ambientes parados; os snapshots de boot rápido do iDrive 7 têm de ser refeitos.
+* **Como navegar (para quem repetir):** o toque em coordenadas de tela cai em outro lugar e o HMI atrasa 10–30 s por entrada. Rotor + `tilt left` + PUSH funcionam: do início, `tilt left` leva ao menu lateral, `rotor +1` passa de COM a CAR, PUSH abre. Espere ~20 s entre passos.
+* **Armadilha:** não rode `grep` pesado (binário de 170 MB, `grep -r` em `/mnt/dataro`) pelo console do guest: ele trava o shell e o `Car7Feeder` (que usa o mesmo console) enfileira atrás. Extraia o binário no Mac (`ext4ls cat`) e use `strings` lá.

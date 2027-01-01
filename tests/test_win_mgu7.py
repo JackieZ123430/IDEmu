@@ -5,6 +5,8 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from idemu import mgu7, ipc
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from isolated_run import setUpModule, tearDownModule  # noqa: E402,F401
 
 TOOLS = os.path.join(ROOT, 'tools', 'mgu')
 

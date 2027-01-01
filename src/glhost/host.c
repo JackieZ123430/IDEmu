@@ -101,6 +101,7 @@ static void present(void){
 }
 static void do_bindbuffer(u32 t,GLuint id){ if(t==GL_ARRAY_BUFFER) cur_arr=id; else if(t==GL_ELEMENT_ARRAY_BUFFER) cur_elem=id; glBindBuffer(t,id); }
 #define GLTEX(t) ((t)==0x8D65?GL_TEXTURE_2D:(t))   /* GL_TEXTURE_EXTERNAL_OES (textura de superficie redirecionada) e uma textura comum aqui */
+#define GLTYPE(t) ((t)==0x8D61?0x140B:(t))     /* GL_HALF_FLOAT_OES (ES2) nao existe no GL do host: GL_HALF_FLOAT */
 static void do_texparam(u32 t,u32 pn,int v){ if(pn==0x84FE||pn==0x84FF) return; glTexParameteri(GLTEX(t),pn,v); }
 static u32 mapfmt(u32 f){ switch(f){ case 0x81A5:case 0x8D48:case 0x81A6: return GL_DEPTH24_STENCIL8_EXT; case 0x8056:case 0x8057: return GL_RGBA8; case 0x8D62: return GL_RGB8; } return f; }
 static void rb_storage(u32 t,u32 f,u32 w,u32 h){ GLint cur; glGetIntegerv(GL_RENDERBUFFER_BINDING_EXT,&cur); u32 nf=mapfmt(f); if(cur<65536) rb_ds[cur]=(nf==GL_DEPTH24_STENCIL8_EXT); glRenderbufferStorageEXT(t,nf,w,h); }
@@ -133,13 +134,16 @@ static void map_cmd(const char *l);
 static void input_line(const char *l){ u32 t,c,v,u=0xffff; if(l[0]=='M'&&l[1]==' '){ map_cmd(l); return; } if(sscanf(l,"%u %u %d %u",&t,&c,(int*)&v,&u)>=3){ if(t==100) on_mouse(GLUT_LEFT_BUTTON,GLUT_DOWN,c,v); else if(t==101) on_mouse(GLUT_LEFT_BUTTON,GLUT_UP,c,v); else if(t==102) on_motion(c,v); else if(t==103) on_key((unsigned char)c,0,0); else if(t==104) on_keyup((unsigned char)c,0,0); else if(t==105) on_special(c,0,0); else input_ev(t,c,v,u); } }
 /* entrada por socket de datagramas (<ctl>/input.sock): com o arquivo glinput.cmd, um evento escrito entre a leitura e o unlink se perdia (teclas "sumiam") */
 static int ifd=-1;
-static void poll_cmdfile(void){ if(ifd>=0){ char l[128]; ssize_t n; while((n=recv(ifd,l,sizeof l-1,MSG_DONTWAIT))>0){ l[n]=0; input_line(l); } } if(access(P("glinput.cmd"),F_OK)) return; FILE*f=fopen(P("glinput.cmd"),"r"); if(!f) return; char l[128]; while(fgets(l,128,f)) input_line(l); fclose(f); unlink(P("glinput.cmd")); }
+static void poll_sock(void){ if(ifd<0) return; char l[128]; ssize_t n; while((n=recv(ifd,l,sizeof l-1,MSG_DONTWAIT))>0){ l[n]=0; input_line(l); } }
+static void poll_cmdfile(void){ poll_sock(); if(access(P("glinput.cmd"),F_OK)) return; FILE*f=fopen(P("glinput.cmd"),"r"); if(!f) return; char l[128]; while(fgets(l,128,f)) input_line(l); fclose(f); unlink(P("glinput.cmd")); }
 #include "panel.c"
 static u32 *rp; static u32 rl;   /* reply words */
 static u32 repbuf[(8<<20)/4];
 static void reply_u32(u32 v){ rp=repbuf; rp[0]=v; rl=4; }
 static void reply_bytes(const void*d,u32 n){ rp=repbuf; memcpy(rp,d,n); rl=n; }
-static void dump_stats(void){ fprintf(stderr,"[host] total swaps %u\n",nswaps); for(int i=0;i<65536;i++) if(drawcnt[i]) fprintf(stderr,"[host] DRAWS %u prog=%d vs=%s fs=%s\n",drawcnt[i],i,shname(hostprog_name[i][0]),shname(hostprog_name[i][1])); }
+static void dump_stats(void){ fprintf(stderr,"[host] total swaps %u\n",nswaps);
+  { u32 c[5]={0}; for(int k=0;k<5;k++) for(u32 g=0;g<mapcap[k];g++) c[k]+=maps[k][g]!=0; fprintf(stderr,"[host] objetos GL vivos: tex %u buf %u fbo %u rbo %u shader/prog %u\n",c[0],c[1],c[2],c[3],c[4]); }
+  for(int i=0;i<65536;i++) if(drawcnt[i]) fprintf(stderr,"[host] DRAWS %u prog=%d vs=%s fs=%s\n",drawcnt[i],i,shname(hostprog_name[i][0]),shname(hostprog_name[i][1])); }
 /* Boot rápido: GLHOST_RECORD grava toda requisição que muda o estado GL desde o início do guest; GLHOST_REPLAY reexecuta a gravação antes de aceitar o guest restaurado de um snapshot do QEMU
    (o estado GL vive aqui, fora do guest, e não vai no snapshot). <ctl>/glrec.stop encerra a gravação e cria <ctl>/glrec.done. */
 static FILE *recf; static int replaying; static long long glog_bytes; static long long glog_max=64LL<<20;
@@ -149,6 +153,14 @@ static void rec_poll(void){ if(!recf||access(P("glrec.stop"),F_OK)) return; unli
 static const char *opname[]={
 #include "opnames.inc"
 };
+/* Apaga o objeto do host ligado ao id do guest. Os ids do shim recomeçam em 1 a cada HmiMain3D: sem apagar o antigo quando o id volta, cada queda do HMI deixava aqui todas as texturas e programas dela. */
+static void drop_obj(u32 cls,u32 gid){ GLuint h; if(!gid||cls>=5||gid>=mapcap[cls]||!(h=maps[cls][gid])) return;
+  if(cls==0){ map_forget(h); glDeleteTextures(1,&h); }
+  else if(cls==1){ if(cur_arr==h) cur_arr=0; if(cur_elem==h) cur_elem=0; glDeleteBuffers(1,&h); }
+  else if(cls==2){ GLint b=0; glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT,&b); glDeleteFramebuffersEXT(1,&h); if((GLuint)b==h) glBindFramebufferEXT(GL_FRAMEBUFFER_EXT,screen_fbo); }   /* o GL volta ao 0, que aqui é a janela: o 0 do guest é screen_fbo */
+  else if(cls==3){ if(h<65536) rb_ds[h]=0; glDeleteRenderbuffersEXT(1,&h); }
+  else if(glIsShader(h)) glDeleteShader(h); else glDeleteProgram(h);
+  maps[cls][gid]=0; }
 static void process(u32 *w,u32 nbytes){
   u32 *end=w+nbytes/4; rl=0; rp=repbuf;
   while(w+2<=end){
@@ -160,26 +172,27 @@ static void process(u32 *w,u32 nbytes){
     if(nogl&&op!=OP_LOG&&op!=OP_SWAP){ continue; }
     switch(op){
 #include "gen_host.inc"
-    case OP_GEN:{ u32 cls=a[0],cnt=a[1],i; if(n<2||cls>=5) break; if(cnt>n-2) cnt=n-2; for(i=0;i<cnt;i++){ GLuint h=0; if(cls==0) glGenTextures(1,&h); else if(cls==1) glGenBuffers(1,&h); else if(cls==2) glGenFramebuffersEXT(1,&h); else glGenRenderbuffersEXT(1,&h); setmap(cls,a[2+i],h); } break; }
+    case OP_GEN:{ u32 cls=a[0],cnt=a[1],i; if(n<2||cls>=5) break; if(cnt>n-2) cnt=n-2; for(i=0;i<cnt;i++){ GLuint h=0; drop_obj(cls,a[2+i]); if(cls==0) glGenTextures(1,&h); else if(cls==1) glGenBuffers(1,&h); else if(cls==2) glGenFramebuffersEXT(1,&h); else glGenRenderbuffersEXT(1,&h); setmap(cls,a[2+i],h); } break; }
     case OP_MAPBIND: map_bind(a[0],a[1],a[2]); break;
     case OP_MAPLAYER: map_set_layer(a[0],a[1],a[2],a[3],a[4]); break;
-    case OP_DEL:{ u32 cls=a[0],cnt=a[1],i; if(n<2||cls>=5) break; if(cnt>n-2) cnt=n-2; for(i=0;i<cnt;i++){ GLuint h=H(cls,a[2+i]); if(!h) continue; if(cls==0){ map_forget(h); glDeleteTextures(1,&h); } else if(cls==1) glDeleteBuffers(1,&h); else if(cls==2) glDeleteFramebuffersEXT(1,&h); else if(cls==3) glDeleteRenderbuffersEXT(1,&h); else { if(glIsShader(h)) glDeleteShader(h); else glDeleteProgram(h);} setmap(cls,a[2+i],0); } break; }
-    case OP_CREATESHADER: setmap(4,a[0],glCreateShader(a[1])); break;
-    case OP_CREATEPROGRAM: setmap(4,a[0],glCreateProgram()); break;
+    case OP_DEL:{ u32 cls=a[0],cnt=a[1],i; if(n<2||cls>=5) break; if(cnt>n-2) cnt=n-2; for(i=0;i<cnt;i++) drop_obj(cls,a[2+i]); break; }
+    case OP_CREATESHADER: drop_obj(4,a[0]); if(a[0]<MAXSH){ free(shinfo[a[0]]); shinfo[a[0]]=0; } setmap(4,a[0],glCreateShader(a[1])); break;
+    case OP_CREATEPROGRAM: drop_obj(4,a[0]); if(a[0]<MAXSH) progbin[a[0]].vs=progbin[a[0]].fs=0; setmap(4,a[0],glCreateProgram()); break;
     case OP_BUFFERDATA: glBufferData(a[0],a[1],NULL,a[2]); break;
     case OP_BUFFERSUBDATA: glBufferSubData(a[0],a[1],a[2],a+3); break;
-    case OP_TEXIMAGE:{ u32 ifmt=a[2]; if(alpha_hack&&a[6]==GL_ALPHA&&a[7]==GL_UNSIGNED_BYTE){ u32 cnt=a[3]*a[4]; unsigned char*rgba=NULL; if(a[8]){ rgba=malloc(cnt*4); unsigned char*sr=(unsigned char*)(a+10); { GLint al=4; glGetIntegerv(GL_UNPACK_ALIGNMENT,&al); u32 row=(a[3]+al-1)/al*al; for(u32 y=0;y<a[4];y++) for(u32 x=0;x<a[3];x++){ u32 i=y*a[3]+x; rgba[i*4]=rgba[i*4+1]=rgba[i*4+2]=255; rgba[i*4+3]=sr[y*row+x]; } } } glTexImage2D(a[0],a[1],GL_RGBA,a[3],a[4],0,GL_RGBA,GL_UNSIGNED_BYTE,rgba); free(rgba); break; } if(ifmt==0x80E1) ifmt=GL_RGBA; glTexImage2D(a[0],a[1],ifmt,a[3],a[4],0,a[6]==0x80E1&&0?GL_BGRA:a[6],a[7],a[8]?(void*)(a+10):NULL); break; }
-    case OP_TEXSUBIMAGE: if(alpha_hack&&a[6]==GL_ALPHA&&a[7]==GL_UNSIGNED_BYTE){ u32 cnt=a[4]*a[5]; unsigned char*rgba=malloc(cnt*4+4); unsigned char*sr=(unsigned char*)(a+9); { GLint al=4; glGetIntegerv(GL_UNPACK_ALIGNMENT,&al); u32 row=(a[4]+al-1)/al*al; for(u32 y=0;y<a[5];y++) for(u32 x=0;x<a[4];x++){ u32 i=y*a[4]+x; rgba[i*4]=rgba[i*4+1]=rgba[i*4+2]=255; rgba[i*4+3]=sr[y*row+x]; } } glTexSubImage2D(a[0],a[1],a[2],a[3],a[4],a[5],GL_RGBA,GL_UNSIGNED_BYTE,rgba); free(rgba); break; } glTexSubImage2D(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[7],(void*)(a+9)); break;
-    case OP_GETINPUT:{ u32 n=inq_n>64?64:inq_n; memcpy(repbuf,inq,n*16); memmove(inq,inq+n*4,(inq_n-n)*16); inq_n-=n; rp=repbuf; rl=n*16; break; }
+    case OP_TEXIMAGE:{ u32 ifmt=a[2]; if(alpha_hack&&a[6]==GL_ALPHA&&a[7]==GL_UNSIGNED_BYTE){ u32 cnt=a[3]*a[4]; unsigned char*rgba=NULL; if(a[8]){ rgba=malloc(cnt*4); unsigned char*sr=(unsigned char*)(a+10); { GLint al=4; glGetIntegerv(GL_UNPACK_ALIGNMENT,&al); u32 row=(a[3]+al-1)/al*al; for(u32 y=0;y<a[4];y++) for(u32 x=0;x<a[3];x++){ u32 i=y*a[3]+x; rgba[i*4]=rgba[i*4+1]=rgba[i*4+2]=255; rgba[i*4+3]=sr[y*row+x]; } } } glTexImage2D(a[0],a[1],GL_RGBA,a[3],a[4],0,GL_RGBA,GL_UNSIGNED_BYTE,rgba); free(rgba); break; } if(ifmt==0x80E1) ifmt=GL_RGBA; glTexImage2D(a[0],a[1],ifmt,a[3],a[4],0,a[6]==0x80E1&&0?GL_BGRA:a[6],GLTYPE(a[7]),a[8]?(void*)(a+10):NULL); break; }
+    case OP_TEXSUBIMAGE: if(alpha_hack&&a[6]==GL_ALPHA&&a[7]==GL_UNSIGNED_BYTE){ u32 cnt=a[4]*a[5]; unsigned char*rgba=malloc(cnt*4+4); unsigned char*sr=(unsigned char*)(a+9); { GLint al=4; glGetIntegerv(GL_UNPACK_ALIGNMENT,&al); u32 row=(a[4]+al-1)/al*al; for(u32 y=0;y<a[5];y++) for(u32 x=0;x<a[4];x++){ u32 i=y*a[4]+x; rgba[i*4]=rgba[i*4+1]=rgba[i*4+2]=255; rgba[i*4+3]=sr[y*row+x]; } } glTexSubImage2D(a[0],a[1],a[2],a[3],a[4],a[5],GL_RGBA,GL_UNSIGNED_BYTE,rgba); free(rgba); break; } glTexSubImage2D(a[0],a[1],a[2],a[3],a[4],a[5],a[6],GLTYPE(a[7]),(void*)(a+9)); break;
+    case OP_GETINPUT:{ poll_sock();   /* o que chegou desde a última volta de idle() (até 8 ms) sai já nesta resposta, não na próxima leitura do guest */
+      u32 n=inq_n>64?64:inq_n; memcpy(repbuf,inq,n*16); memmove(inq,inq+n*4,(inq_n-n)*16); inq_n-=n; rp=repbuf; rl=n*16; break; }
     case OP_SHADERBIN:{ u32 g=a[0]; if(g<MAXSH){ ShInfo*si=calloc(1,sizeof(ShInfo)); if(parse_syms((unsigned char*)(a+2),a[1],si)){ si->hash=fnv1a((unsigned char*)(a+2),a[1]); free(shinfo[g]); shinfo[g]=si; } else { free(si); fprintf(stderr,"[host] shader binary parse failed gid=%u len=%u\n",g,a[1]); si=calloc(1,sizeof(ShInfo)); si->kind=((unsigned char*)(a+2))[0x23]; shinfo[g]=si; } } break; }
     case OP_SHADERSOURCE:{ int l; char*s=es2gl((char*)(a+2),a[1],&l); const char*p=s; GLint len=l; glShaderSource(H(4,a[0]),1,&p,&len); free(s); break; }
     case OP_UNIFORMV:{ u32 loc=a[0],c=a[1],v=a[2],isi=a[3]; const void*d=a+4;
       if(isi){ switch(v){case 1:glUniform1iv(loc,c,d);break;case 2:glUniform2iv(loc,c,d);break;case 3:glUniform3iv(loc,c,d);break;default:glUniform4iv(loc,c,d);} }
       else { switch(v){case 1:glUniform1fv(loc,c,d);break;case 2:glUniform2fv(loc,c,d);break;case 3:glUniform3fv(loc,c,d);break;default:glUniform4fv(loc,c,d);} } break; }
     case OP_UNIFORMMATRIX:{ u32 loc=a[0],c=a[1],dim=a[2],tr=a[3]; const float*d=(float*)(a+4); if(dim==2)glUniformMatrix2fv(loc,c,tr,d); else if(dim==3)glUniformMatrix3fv(loc,c,tr,d); else glUniformMatrix4fv(loc,c,tr,d); break; }
-    case OP_ATTRIBPTR: glVertexAttribPointer(a[0],a[1],a[2],a[3],a[4],(void*)(uintptr_t)a[5]); break;
+    case OP_ATTRIBPTR: glVertexAttribPointer(a[0],a[1],GLTYPE(a[2]),a[3],a[4],(void*)(uintptr_t)a[5]); break;
     case OP_CLIENTATTRIB:{ u32 i=a[0]; if(i>=16) break; if(!scratch_vbo[i]) glGenBuffers(1,&scratch_vbo[i]);
-      glBindBuffer(GL_ARRAY_BUFFER,scratch_vbo[i]); glBufferData(GL_ARRAY_BUFFER,a[5],a+7,GL_STREAM_DRAW); glVertexAttribPointer(i,a[1],a[2],a[3],a[4],(void*)0); glBindBuffer(GL_ARRAY_BUFFER,cur_arr); break; }
+      glBindBuffer(GL_ARRAY_BUFFER,scratch_vbo[i]); glBufferData(GL_ARRAY_BUFFER,a[5],a+7,GL_STREAM_DRAW); glVertexAttribPointer(i,a[1],GLTYPE(a[2]),a[3],a[4],(void*)0); glBindBuffer(GL_ARRAY_BUFFER,cur_arr); break; }
     case OP_DRAWARRAYS: count_draw(); if(draw_ok()) glDrawArrays(a[0],a[1],a[2]); break;
     case OP_DRAWELEMENTS:{ count_draw(); if(!draw_ok()) break; if(a[3]){ if(!scratch_ebo) glGenBuffers(1,&scratch_ebo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,scratch_ebo); glBufferData(GL_ELEMENT_ARRAY_BUFFER,a[4],a+5,GL_STREAM_DRAW); glDrawElements(a[0],a[1],a[2],(void*)0); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,cur_elem); }
       else glDrawElements(a[0],a[1],a[2],(void*)(uintptr_t)a[4]); break; }

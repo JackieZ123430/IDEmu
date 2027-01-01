@@ -9,14 +9,34 @@ firmware packages, IDEmu builds the disk images locally.
 ## Download
 
 <p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.3.0/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.2.0/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 </p>
+
+**macOS: v0.3.0. Windows: still v0.2.0** while the new package is being built and checked; it does not have the news below yet.
 
 All releases: [Releases](https://github.com/herrbimmer/IDEmu/releases). The packages hold the program and the QEMU/renderer binaries only. **No BMW firmware, images or data are included**: you bring your own packages (see [NOTICE](NOTICE)).
 
 * **Windows:** unzip, double-click `IDEmu.bat` (Python is bundled; you need a GPU driver with OpenGL, see [docs/WINDOWS.md](docs/WINDOWS.md)).
 * **macOS (Apple Silicon):** unzip, then once: `brew install glib pixman gnutls libpng libslirp zstd` and `xattr -dr com.apple.quarantine .`, then run `./IDEmu.command` (or `python3 -m idemu gui`).
+
+## What's new in v0.3.0
+
+![IDEmu 0.3](docs/screenshots/v0.3.0/hero.png)
+
+**iDrive 5 and 6 with the right colours.** Packages up to v0.2.0 guessed the car's shaders by name. Now IDEmu translates the shaders of your own firmware at the first start.
+
+![iDrive 5 home before and after](docs/screenshots/v0.3.0/colours.png)
+
+**iDrive 6 shows what the virtual car reports:** tyre pressure and temperature, Check Control messages and service requirements.
+
+![Tyre pressures, Check Control and service requirements on iDrive 6](docs/screenshots/v0.3.0/idrive6-car.png)
+
+**iDrive 7 and CIC react to the simulated CAN bus:** Check Control on iDrive 7, on-board computer on the CIC.
+
+![Check Control on iDrive 7 and the on-board computer on the CIC](docs/screenshots/v0.3.0/idrive7-cic.png)
+
+Everything else, with the known limits: [CHANGELOG.md](CHANGELOG.md).
 
 ### Suggested minimum system requirements
 
@@ -42,6 +62,8 @@ You always need your own BMW firmware packages (PSdZData); none are included.
 |---|---|---|
 | ![iDrive 5/6 home](docs/screenshots/idrive5.png) | ![iDrive 7 home](docs/screenshots/idrive7.png) | ![iDrive 8 home](docs/screenshots/idrive8.png) |
 
+![Live map on iDrive 6](docs/screenshots/v0.3.0/map.png)
+
 | CIC | Phone menu |
 |---|---|
 | ![CIC main menu](docs/screenshots/cic.png) | ![Communication menu](docs/screenshots/phone.png) |
@@ -50,14 +72,16 @@ You always need your own BMW firmware packages (PSdZData); none are included.
 
 | System | Hardware / OS emulated | Level* | What works | What does not (yet) |
 |---|---|---|---|---|
-| **iDrive 6** (NBT Evo, 2016–2020) | OMAP5 board, QNX 6.5, ARM | **75% High** | Real HMI, touch, rotor and buttons, virtual CAN and GPS, cluster and HUD, connected phone, SSH, coding editor (1,333 parameters), V850 emulation, fast boot (~1 s) | Radio/media/audio, USB stick, some vehicle menu items |
-| **iDrive 5** (NBT / NBT Evo) | Same as iDrive 6 (same packages, `HMI_ID_VERSION=id5`) | **54% Medium** | Real HMI, touch, rotor, CAN, cluster and HUD, SSH, phone, coding editor | Maps, media, USB; the HMI crashes now and then in navigation menus; slow reaction to input |
-| **iDrive 8** (MGU22, BMW i7 G70) | Qualcomm SA8155 class, Linux 5.15, ARM64 (QEMU `virt` + HVF) | **58% Medium** | Real HMI at 2880×960, touch, rotor and buttons, phone screens, clock and temperature, coding editor (1,264 parameters), SSH (root shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), boot in ~25 s | CAN to the HMI, maps/GPS, media, USB stick |
-| **iDrive 7** (MGU, Linux x86-64) | Intel Apollo Lake class, Linux 4.14, x86-64 (QEMU TCG) | **42% Low** | **Center screen (HU) and rear-seat entertainment screen (RSE)**, touch, rotor and buttons, SSH (root shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), coding editor (1,288 parameters), first boot ~2 min then ~1 s from a snapshot | CAN to the HMI, GPS/maps, media, USB stick; many vehicle services are not faked yet |
-| **CIC** (High, "BMW L6") | SH7785 (SH-4A) board, QNX 6.3 | **29% Low** | Real HMI (Hauptmenü), rotor, push, tilt, MENU/BACK/OPTION/MEDIA/MAP keys, SSH (QNX shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), HMI in 12 languages (follows the environment's language) | Touch (the CIC has none), CAN to the HMI, maps (the virtual GPS receiver is detected and feeds the driver, but nothing shows without maps), coding editor, fast boot; NAV and COM keys do nothing; boot ~1 min |
+| **iDrive 6** (NBT Evo, 2016–2020) | OMAP5 board, QNX 6.5, ARM | **75% High** | Real HMI, touch, rotor and buttons, virtual CAN and GPS, cluster and HUD, connected phone, SSH, coding editor (1,333 parameters), V850 emulation, tyre pressures and temperature, Check Control and service messages from the virtual car, map view that follows the virtual GPS, fast boot (~1-2 s) | Radio/media/audio, USB stick, some vehicle menu items |
+| **iDrive 5** (NBT / NBT Evo) | Same as iDrive 6 (same packages, `HMI_ID_VERSION=id5`) | **54% Medium** | Real HMI, touch, rotor, CAN, cluster and HUD, SSH, phone, coding editor | Maps, media, USB; the HMI can still crash in navigation menus; reaction to input is slower than on iDrive 6 |
+| **iDrive 8** (MGU22, BMW i7 G70) | Qualcomm SA8155 class, Linux 5.15, ARM64 (QEMU `virt` + HVF) | **62% Medium** | Real HMI at 2880×960, touch, rotor and buttons, phone screens, clock and temperature, coding editor (1,264 parameters), SSH (root shell), virtual cluster/HUD (simulated CAN/GPS, not fed by the HMI), boot in ~25 s | CAN to the HMI, maps/GPS, media, USB stick |
+| **iDrive 7** (MGU, Linux x86-64) | Intel Apollo Lake class, Linux 4.14, x86-64 (QEMU TCG) | **46% Medium** | **Center screen (HU) and rear-seat entertainment screen (RSE)**, touch, rotor and buttons, Check Control messages from the simulated CAN (open doors, low fuel), SSH (root shell), virtual cluster/HUD (simulated CAN/GPS), coding editor (1,288 parameters), first boot ~2 min then ~1 s from a snapshot | Speed, range and mileage on screen, GPS/maps, media, USB stick; many vehicle services are not faked yet |
+| **CIC** (High, "BMW L6") | SH7785 (SH-4A) board, QNX 6.3 | **33% Low** | Real HMI (Hauptmenü), rotor, push, tilt, MENU/BACK/OPTION/MEDIA/MAP keys, vehicle info with on-board computer (range, consumption, average speed) from the simulated CAN, clock (your computer's time), settings menu, SSH (QNX shell), virtual cluster/HUD (simulated CAN/GPS), HMI in 12 languages (follows the environment's language) | Touch (the CIC has none), doors, tyres and warnings from the CAN, changing units from the menu, maps (the virtual GPS receiver is detected and feeds the driver, but nothing shows without maps), coding editor, fast boot; NAV and COM keys do nothing; boot ~1 min |
 
-\* Functionality level as shown in the "New environment" assistant (average over 12 features). Maps and route guidance are not available on any
-system: the firmware packages do not carry map data and the navigation engine does not run.
+\* Functionality level as shown in the "New environment" assistant (average over 12 features). On iDrive 6 the map screen shows a
+map drawn by IDEmu that follows the virtual GPS; its tile source is off until you turn on OpenStreetMap in the **Map** tab (the area around the virtual GPS is then
+requested from that server). Route guidance and address search are not available on any system: the firmware packages do not carry map data and the
+navigation engine does not run.
 
 ## What you need
 

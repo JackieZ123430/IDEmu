@@ -30,8 +30,9 @@ No assistente **Novo ambiente**, cada versão do iDrive mostra uma barra com o p
 |---|---|
 | iDrive 6 | 75% (Alto) |
 | iDrive 5 | 54% (Médio) |
-| iDrive 8 | 42% (Baixo) |
-| iDrive 7 | 29% (Baixo) |
+| iDrive 8 | 58% (Médio) |
+| iDrive 7 | 46% (Médio) |
+| CIC | 33% (Baixo) |
 
 Os valores são uma avaliação do estado atual, não uma medição automática: **ao mudar o que funciona, atualize `LEVEL_NOTES`** (o teste `tests/test_cluster.py` confere só a consistência do cálculo).
 

@@ -33,6 +33,15 @@ LANG_FEATURE = {
     'tr_TR': 'LANGUAGE_TURKISH', 'ja_JP': 'LANGUAGE_JAPANESE', 'ko_KR': 'LANGUAGE_KOREAN',
     'zh_CN': 'LANGUAGE_CHINESE_SIMPLIFIED', 'zh_TW': 'LANGUAGE_CHINESE_TRADITIONAL',
 }
+# Idiomas que o dicionário de codificação tem mas o assistente não oferece: só marcam 'master' quando escolhidos (os demais ficam como a fábrica deixou)
+EXTRA_LANG_FEATURE = {
+    'uk_UA': 'LANGUAGE_UKRAINIAN', 'hu_HU': 'LANGUAGE_HUNGARIAN', 'el_GR': 'LANGUAGE_GREEK', 'ar_SA': 'LANGUAGE_ARABIC',
+    'cs_CZ': 'LANGUAGE_CZECH', 'sl_SI': 'LANGUAGE_SLOVENIAN', 'sk_SK': 'LANGUAGE_SLOVAKIAN', 'da_DK': 'LANGUAGE_DANISH',
+    'fi_FI': 'LANGUAGE_FINNISH', 'nb_NO': 'LANGUAGE_NORWEGIAN', 'id_ID': 'LANGUAGE_INDONESIAN', 'th_TH': 'LANGUAGE_THAI',
+}
+EXTRA_LANG_NAMES = {'uk_UA': 'Українська', 'hu_HU': 'Magyar', 'el_GR': 'Ελληνικά', 'ar_SA': 'العربية', 'cs_CZ': 'Čeština', 'sl_SI': 'Slovenščina',
+                    'sk_SK': 'Slovenčina', 'da_DK': 'Dansk', 'fi_FI': 'Suomi', 'nb_NO': 'Norsk', 'id_ID': 'Bahasa Indonesia', 'th_TH': 'ไทย', 'sv_SE': 'Svenska', 'zh_TW': '中文(繁體)'}
+ALL_LANG_FEATURE = dict(LANG_FEATURE, **EXTRA_LANG_FEATURE)
 MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez']
 NAVI_BY_COUNTRY = {'US': 'us', 'CA': 'us', 'CN': 'china', 'JP': 'japan', 'KR': 'korea', 'HK': 'hongkong', 'TW': 'taiwan'}
 
@@ -63,11 +72,15 @@ def profile_for(env):
     lang = cd.get('language', 'en_GB')
     for code, feat in LANG_FEATURE.items():
         p[feat] = 'master' if code == lang else 'list'
+    if lang in EXTRA_LANG_FEATURE:
+        p[EXTRA_LANG_FEATURE[lang]] = 'master'
     p['NAVI_VARIANTE'] = navi_value(cd.get('navi', 'keine_navi'), cd.get('country'))
     p['EINHEITEN_MASTER'] = 1
     touch = 0 if cd.get('hu_variant') == 'entrynav' else 1          # EntryNav: só o controlador, sem tela de toque
     p.update({'ZBE_35UP': 0, 'ZBE_TOUCH': touch, 'ZBE_TOUCH_SPELLER': touch, 'ZBE_TOUCH_BROWSER': touch,
               'ZBE_TOUCH_INTERACTIVE_MAP': touch, 'CID_TOUCH': 0})
+    # Controle da pressão dos pneus (RDC): sem isto as capabilities 0x4f91/0x4f93 (botão de pneus do Check Control) e 0x4f95/0x530c/0x53b1 (valores na tela) ficam falsas
+    p.update({'RDC': 1, 'RDC_SAFETY': 1, 'REIFENUEBERWACHUNG_RDC_RPA': 2, 'RDC_DRUCK_TEMP': 2, 'RDC_FORTSCHRITTSANZEIGE': 1})
     for k, v in (cd.get('extra') or {}).items():
         p[k] = v
     return p

@@ -31,12 +31,12 @@ def msys_bash():
     raise RuntimeError('MSYS2 não encontrado (procurei IDEMU_MSYS2 e C:\\msys64): instale o MSYS2 e rode windows\\build-native.sh, ou defina IDEMU_MSYS2')
 
 def build_guest(sysroot, gdir):
-    """Compila as peças do guest (aarch64) e do host. macOS: src/mgu22/build.sh (zsh). Windows: src/mgu22/build-windows.sh no shell MINGW64 do MSYS2 (clang + ld.lld + gcc)."""
+    """Compila as peças do guest (aarch64) e do host. macOS: src/mgu22/build.sh (zsh). Windows: src/mgu22/build-windows.sh no shell UCRT64 do MSYS2 (clang + ld.lld + gcc)."""
     if os.name != 'nt':
         subprocess.check_call(['zsh', os.path.join(ROOT, 'src/mgu22/build.sh'), sysroot, gdir])
         return
     fw = lambda p: os.path.abspath(p).replace('\\', '/')
-    env = dict(os.environ, MSYSTEM='MINGW64', CHERE_INVOKING='1', PYTHON=fw(sys.executable), PYTHONUTF8='1')
+    env = dict(os.environ, MSYSTEM='UCRT64', CHERE_INVOKING='1', PYTHON=fw(sys.executable), PYTHONUTF8='1')
     # captura a saída: sem console (CREATE_NO_WINDOW) o bash do MSYS2 não repassa o stderr ao log do IDEmu, e uma falha ficaria sem mensagem
     r = subprocess.run([msys_bash(), '-l', fw(os.path.join(ROOT, 'src/mgu22/build-windows.sh')), fw(sysroot), fw(gdir)], env=env, creationflags=0x08000000,
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')

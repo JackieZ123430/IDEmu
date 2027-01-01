@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Compila as peças do iDrive 8 no Windows (shell MINGW64 do MSYS2): o equivalente de build.sh (zsh, macOS).
+# Compila as peças do iDrive 8 no Windows (shell UCRT64 do MSYS2): o equivalente de build.sh (zsh, macOS).
 #   guest : aarch64 (glibc do firmware) com clang + ld.lld -> <saida>/libcod.so.0, libEGL.so.1, idemuwl, idemuinput, ... (idênticos aos do macOS)
 #   host  : bin/mguhost.exe (renderizador no ANGLE/D3D11) com o gcc do MinGW-w64; o qemushm.dylib do macOS não se aplica (ver src/qemu/hostmem-winshm.c)
 # Uso:  build-windows.sh <sysroot> <saida>   guest + mguhost.exe     (chamado por tools/mgu/build_image.py no Windows)
 #       build-windows.sh host                só bin/mguhost.exe       (windows/build-native.sh)
-# Pacotes: pacman -S --needed mingw-w64-x86_64-{toolchain,clang,lld,python}
+# Pacotes: pacman -S --needed mingw-w64-ucrt-x86_64-{toolchain,clang,lld,python}
 # Variáveis: PYTHON (padrão python3), CLANG, LLD, CC.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
@@ -30,8 +30,8 @@ fi
 SYS=$(mp "$1"); OUT=$(mp "$2"); mkdir -p "$OUT"
 CLANG=${CLANG:-clang}
 LLD=${LLD:-ld.lld}
-command -v "$CLANG" >/dev/null 2>&1 || { echo "ERRO: clang não encontrado (pacman -S mingw-w64-x86_64-clang)" >&2; exit 1; }
-command -v "$LLD" >/dev/null 2>&1 || { echo "ERRO: ld.lld não encontrado (pacman -S mingw-w64-x86_64-lld)" >&2; exit 1; }
+command -v "$CLANG" >/dev/null 2>&1 || { echo "ERRO: clang não encontrado (pacman -S mingw-w64-ucrt-x86_64-clang)" >&2; exit 1; }
+command -v "$LLD" >/dev/null 2>&1 || { echo "ERRO: ld.lld não encontrado (pacman -S mingw-w64-ucrt-x86_64-lld)" >&2; exit 1; }
 # o ld.lld do MSYS2 só liga PE/COFF ("unknown argument: -z"); o guest é ELF aarch64. Sem um lld com ELF, usa o `zig ld.lld` (Zig: https://ziglang.org/download/, extraído em C:\zig ou ~/zig, ou ZIG=caminho)
 LLD_PROBE=$("$LLD" -z noexecstack 2>&1 </dev/null || true)       # (sem pipe para o grep: com pipefail o SIGPIPE do grep -q derrubaria o teste)
 if [[ $LLD_PROBE == *"unknown argument"* ]]; then
@@ -58,6 +58,12 @@ cc -c idemuinput.c -o "$OUT/idemuinput.o"
 "${EX[@]}" -o "$OUT/idemuinput" "$OUT/crt.o" "$OUT/idemuinput.o" "${L[@]}" -l:libc.so.6
 cc -c idemuusb.c -o "$OUT/idemuusb.o"
 "${EX[@]}" -o "$OUT/idemuusb" "$OUT/crt.o" "$OUT/idemuusb.o" "${L[@]}" -l:libc.so.6 -l:libdbus-1.so.3
+cc -c idemusysd.c -o "$OUT/idemusysd.o"
+"${EX[@]}" -o "$OUT/idemusysd" "$OUT/crt.o" "$OUT/idemusysd.o" "${L[@]}" -l:libc.so.6 -l:libdbus-1.so.3
+cc -DVSOMEIP35 -c ../mgu/fakesvc.c -o "$OUT/idemuveh.o"
+"${EX[@]}" -o "$OUT/idemuveh" "$OUT/crt.o" "$OUT/idemuveh.o" "${L[@]}" -l:libc.so.6
+cc -c idemuam.c -o "$OUT/idemuam.o"
+"${EX[@]}" -o "$OUT/idemuam" "$OUT/crt.o" "$OUT/idemuam.o" "${L[@]}" -l:libc.so.6
 cc -c usbfake/libusb_fake.c -o "$OUT/libusb_fake.o"
 "${LD[@]}" -soname libusb-1.0.so.0 -o "$OUT/libusb-1.0.so.0" "$OUT/libusb_fake.o" "${L[@]}" -l:libc.so.6
 cc -c usbfake/libudev_fake.c -o "$OUT/libudev_fake.o"
@@ -70,5 +76,5 @@ cc -c idemuwl.c -o "$OUT/idemuwl.o"
 if command -v "${CC:-gcc}" >/dev/null 2>&1; then
   build_host
 else
-  echo "AVISO: gcc não encontrado: bin/mguhost.exe não foi compilado (pacman -S mingw-w64-x86_64-toolchain; bash src/mgu22/build-windows.sh host)" >&2
+  echo "AVISO: gcc não encontrado: bin/mguhost.exe não foi compilado (pacman -S mingw-w64-ucrt-x86_64-toolchain; bash src/mgu22/build-windows.sh host)" >&2
 fi

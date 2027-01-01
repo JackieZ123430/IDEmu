@@ -9,13 +9,13 @@
 .PARAMETER PythonVersion  Versão do Python embutido (3.10 a 3.13). Padrão 3.12.8.
 #>
 [CmdletBinding()]
-param([string]$PythonVersion = '3.12.8')
+param([string]$PythonVersion = '3.12.8', [switch]$NoBinaries)   # -NoBinaries: pacote só de código (CI, sem QEMU/glhost); sai como IDEmu-windows-x64-nobin.zip
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 function Say($m) { Write-Host "[IDEmu] $m" -ForegroundColor Cyan }
-foreach ($f in 'bin\qemu-system-arm.exe', 'bin\glhost.exe') { if (-not (Test-Path (Join-Path $Repo $f))) { throw "falta ${f}: rode windows\Build.ps1 antes." } }
+if (-not $NoBinaries) { foreach ($f in 'bin\qemu-system-arm.exe', 'bin\glhost.exe') { if (-not (Test-Path (Join-Path $Repo $f))) { throw "falta ${f}: rode windows\Build.ps1 antes." } } }
 
-$dist = Join-Path $Repo 'dist'; $name = 'IDEmu-windows-x64'; $stage = Join-Path $dist $name
+$dist = Join-Path $Repo 'dist'; $name = if ($NoBinaries) { 'IDEmu-windows-x64-nobin' } else { 'IDEmu-windows-x64' }; $stage = Join-Path $dist $name
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
@@ -23,8 +23,17 @@ Say 'Copiando o IDEmu...'
 $xd = @('__pycache__', 'phone')               # idemu\data\phone: certificado gerado em uso
 & robocopy (Join-Path $Repo 'idemu') (Join-Path $stage 'idemu') /E /XD $xd /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw 'robocopy falhou ao copiar idemu' }
-& robocopy (Join-Path $Repo 'bin') (Join-Path $stage 'bin') /E /XF *.new /NFL /NDL /NJH /NJS /NP | Out-Null
-if ($LASTEXITCODE -ge 8) { throw 'robocopy falhou ao copiar bin' }
+if (-not $NoBinaries) {
+  & robocopy (Join-Path $Repo 'bin') (Join-Path $stage 'bin') /E /XF *.new /NFL /NDL /NJH /NJS /NP | Out-Null
+  if ($LASTEXITCODE -ge 8) { throw 'robocopy falhou ao copiar bin' }
+}
+# iDrive 8: o botão Build chama tools\mgu\build_image.py (monta a imagem a partir do PSdZData) e src\mgu22 traz o código do mguhost (build-windows.sh, só para recompilar)
+foreach ($d in 'tools\mgu', 'src\mgu22') {
+  if (Test-Path (Join-Path $Repo $d)) {
+    & robocopy (Join-Path $Repo $d) (Join-Path $stage $d) /E /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy falhou ao copiar $d" }
+  }
+}
 New-Item -ItemType Directory -Force (Join-Path $stage 'windows'), (Join-Path $stage 'docs') | Out-Null
 Copy-Item (Join-Path $Repo 'windows\IDEmu.ps1') (Join-Path $stage 'windows\')
 Copy-Item (Join-Path $Repo 'IDEmu.bat') $stage
@@ -50,3 +59,4 @@ if (Test-Path $out) { Remove-Item -Force $out }
 Say 'Compactando...'
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out -CompressionLevel Optimal
 Say ("Pronto: {0} ({1:N0} MB)" -f $out, ((Get-Item $out).Length / 1MB))
+exit 0      # o robocopy devolve 1 quando copiou arquivos: sem isto o GitHub Actions trata o pacote pronto como erro
