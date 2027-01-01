@@ -1080,7 +1080,7 @@ window.IDE = window.IDE || {};
     ['A tela leva vários segundos para refletir cada entrada', 'The screen takes several seconds to reflect each input'],
     ['A tela leva vários segundos para refletir cada toque', 'The screen takes several seconds to reflect each touch'],
     ['Alguns itens do menu Meu Veículo seguem cinzas', 'Some My Vehicle menu items stay greyed out'],
-    ['Velocidade, marcha, terminal, estado dos pneus, autonomia e computador de viagem chegam ao HMI; as pressões dos pneus ainda não aparecem', 'Speed, gear, terminal, tyre status, range and trip computer reach the HMI; tyre pressures do not show yet'],
+    ['Velocidade, marcha, terminal, pneus (estado, pressão e temperatura), autonomia, computador de viagem, Check Control e serviços chegam ao HMI; outros sinais ainda não', 'Speed, gear, terminal, tyres (status, pressure and temperature), range, trip computer, Check Control and services reach the HMI; other signals do not yet'],
     ['Editor de codificação', 'Coding editor'],
     ['Mesma ponte do iDrive 6, menos testada', 'Same bridge as iDrive 6, less tested'],
     ['Médio', 'Medium'],

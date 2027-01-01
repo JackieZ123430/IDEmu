@@ -94,7 +94,7 @@ FEATURES = [('screen', 'Tela e interface real do HMI'), ('touch', 'Toque na tela
             ('map', 'GPS e mapa'), ('cluster', 'Cluster e HUD'), ('phone', 'Celular conectado'), ('coding', 'Editor de codificação'),
             ('ssh', 'Acesso SSH'), ('media', 'Rádio, mídia e áudio'), ('usb', 'Pen drive'), ('stable', 'Estabilidade')]
 LEVEL_NOTES = {
-    'id6': {'can': ('half', 'Velocidade, marcha, terminal, estado dos pneus, autonomia e computador de viagem chegam ao HMI; as pressões dos pneus ainda não aparecem'), 'cluster': ('half', 'Painel virtual pelo CAN e pelo GPS; o HMI não manda conteúdo a ele'),
+    'id6': {'can': ('half', 'Velocidade, marcha, terminal, pneus (estado, pressão e temperatura), autonomia, computador de viagem, Check Control e serviços chegam ao HMI; outros sinais ainda não'), 'cluster': ('half', 'Painel virtual pelo CAN e pelo GPS; o HMI não manda conteúdo a ele'),
             'media': ('none', 'Sem rádio nem fonte de áudio'), 'usb': ('none', 'Sem controlador USB virtual'),
             'phone': ('full', 'Tela, toque, botões e GPS pelo celular (Wi-Fi); com PHONE_TYPE=internal_phone na codificação o HMI mostra Telefone, Bluetooth e Dispositivos móveis, mas nenhum celular pareia (sem rádio Bluetooth nem USB)')},
     'id5': {'touch': ('half', 'A tela leva vários segundos para refletir cada toque'), 'rotor': ('half', 'A tela leva vários segundos para refletir cada entrada'),
