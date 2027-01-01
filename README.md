@@ -9,14 +9,34 @@ firmware packages, IDEmu builds the disk images locally.
 ## Download
 
 <p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.3.0/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.2.0/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 </p>
+
+**macOS: v0.3.0. Windows: still v0.2.0** while the new package is being built and checked; it does not have the news below yet.
 
 All releases: [Releases](https://github.com/herrbimmer/IDEmu/releases). The packages hold the program and the QEMU/renderer binaries only. **No BMW firmware, images or data are included**: you bring your own packages (see [NOTICE](NOTICE)).
 
 * **Windows:** unzip, double-click `IDEmu.bat` (Python is bundled; you need a GPU driver with OpenGL, see [docs/WINDOWS.md](docs/WINDOWS.md)).
 * **macOS (Apple Silicon):** unzip, then once: `brew install glib pixman gnutls libpng libslirp zstd` and `xattr -dr com.apple.quarantine .`, then run `./IDEmu.command` (or `python3 -m idemu gui`).
+
+## What's new in v0.3.0
+
+![IDEmu 0.3](docs/screenshots/v0.3.0/hero.png)
+
+**iDrive 5 and 6 with the right colours.** Packages up to v0.2.0 guessed the car's shaders by name. Now IDEmu translates the shaders of your own firmware at the first start.
+
+![iDrive 5 home before and after](docs/screenshots/v0.3.0/colours.png)
+
+**iDrive 6 shows what the virtual car reports:** tyre pressure and temperature, Check Control messages and service requirements.
+
+![Tyre pressures, Check Control and service requirements on iDrive 6](docs/screenshots/v0.3.0/idrive6-car.png)
+
+**iDrive 7 and CIC react to the simulated CAN bus:** Check Control on iDrive 7, on-board computer on the CIC.
+
+![Check Control on iDrive 7 and the on-board computer on the CIC](docs/screenshots/v0.3.0/idrive7-cic.png)
+
+Everything else, with the known limits: [CHANGELOG.md](CHANGELOG.md).
 
 ### Suggested minimum system requirements
 
@@ -41,6 +61,8 @@ You always need your own BMW firmware packages (PSdZData); none are included.
 | iDrive 5/6 (NBT Evo) | iDrive 7 | iDrive 8 |
 |---|---|---|
 | ![iDrive 5/6 home](docs/screenshots/idrive5.png) | ![iDrive 7 home](docs/screenshots/idrive7.png) | ![iDrive 8 home](docs/screenshots/idrive8.png) |
+
+![Live map on iDrive 6](docs/screenshots/v0.3.0/map.png)
 
 | CIC | Phone menu |
 |---|---|

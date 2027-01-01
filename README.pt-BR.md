@@ -4,6 +4,18 @@ Emulador baseado em QEMU (placa OMAP5 personalizada) que roda o software **origi
 (QNX 6.5 + HmiMain3D) a partir dos pacotes SWFL do PSDZData, com interface gráfica própria, rotor iDrive,
 barramento CAN virtual, GPS simulado e acesso SSH ao console da head unit virtual.
 
+## Novidades da v0.3.0
+
+![IDEmu 0.3](docs/screenshots/v0.3.0/hero.png)
+
+* **iDrive 5 e 6 com as cores certas.** Até a v0.2.0 o pacote adivinhava os shaders do carro pelo nome. Agora o IDEmu traduz os do seu próprio firmware na primeira partida.
+* **iDrive 6:** pressão e temperatura dos pneus, Check Control e serviços necessários, com os dados do carro virtual.
+* **iDrive 7 e CIC reagem ao CAN simulado:** Check Control no iDrive 7, computador de bordo no CIC.
+
+![Cores do iDrive 5 antes e depois](docs/screenshots/v0.3.0/colours.png)
+
+macOS: v0.3.0. Windows: ainda v0.2.0, enquanto o pacote novo é compilado e conferido. Lista completa e limites: [CHANGELOG.md](CHANGELOG.md).
+
 ## Download
 
 <p>
