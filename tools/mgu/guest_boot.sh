@@ -38,6 +38,21 @@ fi
 rdaemon() { n=$1; shift; (cd /; DBUS_SESSION_BUS_ADDRESS=unix:path=/run/dbus/session VSOMEIP_APPLICATION_NAME=$n ECU=MGU_02_L HWVAR=highf APP_BOOT_MAX_COUNTER=10000 RSU_BOOT_MAX_COUNTER=5 LD_LIBRARY_PATH=/usr/lib COMMONAPI_CONFIG=/etc/conn_commonapi.ini COMMONAPI_DBUS_CONFIG=/etc/conn_commonapi-dbus.ini exec "$@" > /tmp/d_$n.log 2>&1) & }
 if [ $USB = 1 ]; then
   rdaemon idemuusb /idemu/idemuusb
+  # IOC emulado no host (2a serial, ttyAMA1): inc-srv fala com ele e o ioc-abstraction publica o estado de energia que o NSM espera
+  if [ -c /dev/ttyAMA1 ] && grep -q idemu.ioc /proc/cmdline; then
+    mkdir -p /var/run/inc-server
+    rdaemon inc-srv /usr/bin/inc-srv --baudrate=115200 --serial=/dev/ttyAMA1; sleep 2
+    rdaemon ioc-abstraction /usr/bin/ioc-abstraction
+  fi
+  # estado de energia do carro (VehicleCondition): no carro vem de outra ECU; sem ele o NSM desliga o nó. A tabela é local (mgu22/vehicle.tab)
+  [ -f /idemu/vehicle.tab ] && { rdaemon idemuveh /idemu/idemuveh /idemu/vehicle.tab; sleep 1; }
+  # gerenciador de áudio (AudioManager GENIVI): a imagem só traz os clientes; antes deles, para o mediaapp achar o serviço no 1º pedido
+  # sem placa de som (nem PulseAudio) no guest e com o HMI dono da única tela Wayland, o motor de mídia usa os dispositivos nulos dele: toca em tempo real, sem som nem vídeo
+  if [ -f /idemu/audio.tab ]; then
+    sed -i 's/NmeDeviceIKAudio/NmeDeviceNullAudio/;s/NmeDeviceALSA/NmeDeviceNullAudio/' /opt/ivi/rootfs/etc/mediaconfig/mediaengine_config_hu.xml
+    sed -i 's/"?ivi-app-id="/"?device=NmeDeviceNullVideo\&amp;ivi-app-id="/' /opt/ivi/rootfs/etc/mediaconfig/mediaapp_config_hu.xml
+    rdaemon idemuam /idemu/idemuam /idemu/audio.tab; sleep 1
+  fi
   rdaemon nsm /usr/bin/NodeStateManagerFRONT
   rdaemon usbDaemon /usr/bin/usbDaemon
 fi
@@ -48,6 +63,19 @@ daemon pim $H/bin/pim
 daemon telephonymanager $H/bin/telephonymanager
 daemon mediaapp $H/bin/mediaapp -v /etc/mediaconfig/mediaapp_variant_select.xml -i MAPP
 daemon NavController $H/bin/NavController
+if [ $USB = 1 ]; then
+  # Media on/off do firmware (necessario para o HMI liberar a midia): os pares reais que o mediaonoff espera + systemd falso (idemusysd).
+  # HDD_PA vem de Keystore + IOSecureKvs (leitor e escritor) + Grim todos disponiveis; "lifecycle clients" vem dos 36 pares MediaOperatingState
+  # (mediaapp/mediaengine/mediaindexer/hdcpmanager). Ver docs/IDRIVE8-MEDIAONOFF.md.
+  mkdir -p /run/qseecomd /var/opt/ent/share/database /var/opt/ent/share/covers/hu /var/cache/mediaramdisk/external /var/cache/mediaramdisk/persistent /var/cache/mediaramdisk/covers /var/cache/mediaramdisk/online
+  (LD_LIBRARY_PATH=/usr/lib /idemu/idemusysd > /tmp/d_idemusysd.log 2>&1 &)
+  rdaemon partman /usr/bin/partman; rdaemon keystored /usr/bin/keystored; rdaemon skvsd /usr/bin/skvsd; rdaemon grim-daemon /usr/bin/grim-daemon
+  daemon mediaengine $H/bin/mediaengine -c /etc/mediaconfig/mediaengine_config_hu.xml -i MENG
+  daemon mediaindexer $H/bin/mediaindexer -c /etc/mediaconfig/mediaindexer_config_hu.xml -i MIDX
+  daemon hdcpmanager $H/bin/hdcpmanager -c /etc/mediaconfig/hdcpmanager_config_hu.xml -i HDCP
+  sleep 5
+  daemon mediaonoff $H/bin/mediaonoff -c /etc/mediaconfig/mediaonoff_config_hu.xml -i MONO
+fi
 echo IDEMU-HMI-START
 # como o systemd no carro: se o HMI cair, sobe de novo
 (n=0; while :; do

@@ -1,0 +1,8 @@
+{
+  "handshake": {"match": "0000", "reply": "00000000"},
+  "read_len": 3,
+  "value_len": 8,
+  "overrides": [
+    {"match": "000000", "value": "0000000000000000"}
+  ]
+}
