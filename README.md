@@ -9,11 +9,11 @@ firmware packages, IDEmu builds the disk images locally.
 ## Download
 
 <p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.3.0/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.2.0/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Download for macOS (Apple Silicon)" src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Download for Windows (x64)" src="https://img.shields.io/badge/Download-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 </p>
 
-**macOS: v0.3.0. Windows: still v0.2.0** while the new package is being built and checked; it does not have the news below yet.
+**The Windows package of v0.3.0 is a beta:** it starts on a clean Windows, but it has not run an iDrive on a real PC yet. If it fails, use [v0.2.0](https://github.com/herrbimmer/IDEmu/releases/tag/v0.2.0) and open an issue.
 
 All releases: [Releases](https://github.com/herrbimmer/IDEmu/releases). The packages hold the program and the QEMU/renderer binaries only. **No BMW firmware, images or data are included**: you bring your own packages (see [NOTICE](NOTICE)).
 

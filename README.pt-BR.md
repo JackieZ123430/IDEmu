@@ -14,13 +14,13 @@ barramento CAN virtual, GPS simulado e acesso SSH ao console da head unit virtua
 
 ![Cores do iDrive 5 antes e depois](docs/screenshots/v0.3.0/colours.png)
 
-macOS: v0.3.0. Windows: ainda v0.2.0, enquanto o pacote novo é compilado e conferido. Lista completa e limites: [CHANGELOG.md](CHANGELOG.md).
+**O pacote de Windows da v0.3.0 é beta:** abre num Windows limpo, mas ainda não rodou um iDrive num PC de verdade. Se falhar, use a [v0.2.0](https://github.com/herrbimmer/IDEmu/releases/tag/v0.2.0) e abra uma issue. Lista completa e limites: [CHANGELOG.md](CHANGELOG.md).
 
 ## Download
 
 <p>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.3.0/IDEmu-macos-arm64.zip"><img alt="Baixar para macOS (Apple Silicon)" src="https://img.shields.io/badge/Baixar-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/herrbimmer/IDEmu/releases/download/v0.2.0/IDEmu-windows-x64.zip"><img alt="Baixar para Windows (x64)" src="https://img.shields.io/badge/Baixar-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-macos-arm64.zip"><img alt="Baixar para macOS (Apple Silicon)" src="https://img.shields.io/badge/Baixar-macOS%20(Apple%20Silicon)-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/herrbimmer/IDEmu/releases/latest/download/IDEmu-windows-x64.zip"><img alt="Baixar para Windows (x64)" src="https://img.shields.io/badge/Baixar-Windows%2010%2F11%20(x64)-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 </p>
 
 Todas as versões em [Releases](https://github.com/herrbimmer/IDEmu/releases). Os pacotes trazem só o programa e os binários do QEMU/renderizadores. **Nenhum firmware, imagem ou dado da BMW vai junto**: use os seus próprios pacotes (veja [NOTICE](NOTICE)).
