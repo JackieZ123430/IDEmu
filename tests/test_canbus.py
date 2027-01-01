@@ -220,7 +220,7 @@ class TestCyclic(unittest.TestCase):
         # mediana, não média: o gerador ressincroniza de propósito quando a CPU está disputada (outros processos), o que estica a média
         gaps = sorted(b - a for a, b in zip(ts, ts[1:]))
         median = gaps[len(gaps) // 2]
-        self.assertAlmostEqual(median, 0.020, delta=0.004)
+        self.assertAlmostEqual(median, 0.020, delta=0.012 if os.name == 'nt' else 0.004)      # o relógio do Windows anda em passos de ~15,6 ms
 
     def test_signal_change_appears_in_frames(self):
         bus = CanBus()

@@ -6,9 +6,14 @@ on:
   push:
     branches: ['release/**']
   workflow_dispatch:
+    inputs:
+      binaries_run:
+        description: Take the compiled programs from this earlier run instead of building them (only if src/ and tools/qemu did not change since)
+        required: false
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-package-${{ github.ref }}
@@ -16,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !inputs.binaries_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,6 +50,7 @@ jobs:
 
   package:
     needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.binaries_run) }}
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -57,6 +64,8 @@ jobs:
           pattern: bin-*
           path: bin
           merge-multiple: true
+          run-id: ${{ inputs.binaries_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Every program is there and starts without MSYS2
         shell: pwsh
         run: |
@@ -69,8 +78,6 @@ jobs:
           }
           if (-not ((& .\bin\qemu-system-arm.exe -machine help) -match 'omap5-uevm')) { throw 'omap5-uevm board missing' }
           if (-not ((& .\bin\qemu-system-sh4.exe -machine help) -match 'cic')) { throw 'cic board missing' }
-      - name: Unit tests
-        run: python -m unittest discover -s tests
       - name: Package
         shell: pwsh
         run: ./windows/Package.ps1

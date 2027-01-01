@@ -48,6 +48,7 @@ class BuildShSedTest(unittest.TestCase):
     def test_no_bsd_only_sed_left(self):
         self.assertNotIn("sed -i ''", open(BUILD_SH).read())
 
+    @unittest.skipIf(os.name == 'nt', 'build.sh é do macOS e do Linux')
     def test_sedi_edits_in_place_without_leftovers(self):
         line = next(l for l in open(BUILD_SH) if l.startswith('sedi()'))
         d = tempfile.mkdtemp()

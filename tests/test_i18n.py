@@ -119,7 +119,7 @@ class TranslateTest(unittest.TestCase):
     def test_both_directions(self):
         en = json.dumps([c for c, _ in self.EN])
         pt = json.dumps([c for c, _ in self.PT])
-        r = subprocess.run([find_node(), '-e', SCRIPT, os.path.join(ROOT, 'idemu', 'web', 'i18n.js'), en, pt], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        r = subprocess.run([find_node(), '-e', SCRIPT, os.path.join(ROOT, 'idemu', 'web', 'i18n.js'), en, pt], stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding='utf-8')
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
         self.assertEqual(out['en']['res'], [w for _, w in self.EN])

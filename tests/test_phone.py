@@ -126,7 +126,7 @@ class CertTest(unittest.TestCase):
             old, phone.CERT_DIR = phone.CERT_DIR, d
             try:
                 crt, key = phone.make_cert(['192.168.1.20']); m1 = os.path.getmtime(crt)
-                self.assertEqual(oct(os.stat(key).st_mode & 0o777), '0o600')
+                if os.name != 'nt': self.assertEqual(oct(os.stat(key).st_mode & 0o777), '0o600')       # o Windows não tem essas permissões
                 self.assertEqual(phone.make_cert(['192.168.1.20']), (crt, key)); self.assertEqual(os.path.getmtime(crt), m1)   # reaproveita
                 phone.make_cert(['10.0.0.9'])                                                                                    # IP mudou: refaz
                 self.assertEqual(json.load(open(os.path.join(d, 'ips.json'))), ['10.0.0.9'])
