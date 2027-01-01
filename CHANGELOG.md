@@ -6,6 +6,10 @@
 - Tyre pressures, tyre temperature and the recommended pressure, from the virtual car.
 - Check Control and service messages: open doors, boot, fuel, low tyre, oil, brakes, inspection. Texts and dates are made up for the virtual car.
 
+### iDrive 5 and 6
+- Right colours in the downloaded packages. Until v0.2.0 they guessed the car's shaders by name, which gave white bars and wrong colours. Now IDEmu translates the shaders of your
+  own firmware at the first start (a few seconds). Keep the SWFL files where they were when you created the environment.
+
 ### iDrive 5
 - Fixed two causes of the HMI crash at start-up (texture uploads read past the end of the image) and a crash at power-on on a busy computer.
 - The renderer no longer keeps the textures of each HMI restart in memory.

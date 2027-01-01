@@ -110,6 +110,7 @@ IDE.LANG_DATA.zh = {
     "Starting the iDrive 7 HMI (takes a few minutes)": "正在启动 iDrive 7 HMI（需要几分钟）",
     "Preparing the system memory": "正在准备系统内存",
     "Starting the renderer": "正在启动渲染器",
+    "Translating the firmware shaders": "正在转换固件着色器",
     "Starting the car system": "正在启动车载系统",
     "Starting the iDrive 8 HMI": "正在启动 iDrive 8 HMI",
     "Reading the kernel and system": "正在读取内核和系统",

@@ -110,6 +110,7 @@ IDE.LANG_DATA.ja = {
     "Starting the iDrive 7 HMI (takes a few minutes)": "iDrive 7 HMI を起動中（数分かかります）",
     "Preparing the system memory": "システムメモリを準備中",
     "Starting the renderer": "レンダラーを起動中",
+    "Translating the firmware shaders": "ファームウェアのシェーダーを変換しています",
     "Starting the car system": "車載システムを起動中",
     "Starting the iDrive 8 HMI": "iDrive 8 HMI を起動中",
     "Reading the kernel and system": "カーネルとシステムを読み込み中",

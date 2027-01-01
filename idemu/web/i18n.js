@@ -623,6 +623,7 @@ window.IDE = window.IDE || {};
     ['toque no display ainda não é suportado pela camada de entrada do guest', 'Touching the display is not supported yet by the guest input layer'],
     ['SSH ainda não iniciado', 'SSH not started yet'],
     ['Iniciando renderizador', 'Starting the renderer'],
+    ['Traduzindo os shaders do firmware', 'Translating the firmware shaders'],
     ['Iniciando QEMU', 'Starting QEMU'],
     ['Restaurando o sistema salvo', 'Restoring the saved system'],
     ['Verificando o sistema', 'Checking the system'],

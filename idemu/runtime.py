@@ -1,6 +1,6 @@
 """Execução de um ambiente: renderizador (glhost) + QEMU + console serial + canais (shell, dados) + CAN/GPS/SSH."""
 import os, sys, time, json, shlex, hashlib, socket, select, subprocess, threading, signal, mmap, struct, zlib, collections, re, queue
-from . import mapsvc, catalog, ipc, hostos
+from . import mapsvc, catalog, ipc, hostos, shaders
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -199,8 +199,10 @@ class Runtime:
         B = BIN + '/'; R = self.run + '/'
         gls, ser, ser2, ser1, ser4 = (ipc.addr(self.run, n) for n in ('gl.sock', 'ser.sock', 'ser2.sock', 'ser1.sock', 'ser4.sock'))
         qmp = ipc.addr(self.run, 'qmp.sock')
-        env = dict(os.environ, GLHOST_SOCK=gls, OMAP5_GLSOCK=gls, GLHOST_SHIDX=B + 'shader_index.txt',
-                   GLHOST_GLSLDIR=B + 'glsl', GLHOST_MAPCACHE=mapsvc.CACHE, GLHOST_CTL=self.ctl, GLHOST_FRAME=self.frame_path,
+        own = self.env_dir
+        glsl, shidx = shaders.paths(own) if shaders.ready(own) else (B + 'glsl', B + 'shader_index.txt')
+        env = dict(os.environ, GLHOST_SOCK=gls, OMAP5_GLSOCK=gls, GLHOST_SHIDX=shidx,
+                   GLHOST_GLSLDIR=glsl, GLHOST_MAPCACHE=mapsvc.CACHE, GLHOST_CTL=self.ctl, GLHOST_FRAME=self.frame_path,
                    OMAP5_SETBITS=SETBITS)
         if ipc.IS_WIN:       # Windows: o glhost fala TCP/UDP em 127.0.0.1 (os endereços são "127.0.0.1:porta") e avisa por arquivo que já escuta
             env.update(GLHOST_INPUT=ipc.addr(self.ctl, 'input.sock'), GLHOST_MAPSOCK=ipc.addr(self.ctl, 'map.sock'), GLHOST_READY=os.path.join(self.run, 'gl.sock.ready'))
@@ -236,8 +238,20 @@ class Runtime:
         self.qmp = Qmp(qmp)
         return ser, ser2, ser1
 
+    def _shaders(self):
+        """Traduz os shaders do firmware do usuário na primeira partida (segundos). Sem os pacotes SWFL, segue com os que houver em bin/ ou com o gerador por nome."""
+        d = self.env_dir
+        if shaders.ready(d): return
+        self.step = 'Traduzindo os shaders do firmware'; self.pct = 2
+        try:
+            if shaders.generate(self.env, d, log=lambda m: self.con.append('[idemu] ' + m)): self.drop_snapshot()       # o estado GL salvo usa os shaders antigos
+            else: self.con.append('[idemu] pacotes SWFL não encontrados: shaders do firmware não traduzidos, as cores podem sair erradas')
+        except Exception as e: self.con.append('[idemu] shaders do firmware: %s: %s' % (type(e).__name__, e))
+
     def _boot(self):
         try:
+            self._shaders()
+            if self.stop_ev.is_set(): return
             if self.fast_boot_enabled() and not self.want_cold and self.snapshot_valid():
                 try:
                     self._boot_resume()
