@@ -59,3 +59,4 @@ if (Test-Path $out) { Remove-Item -Force $out }
 Say 'Compactando...'
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out -CompressionLevel Optimal
 Say ("Pronto: {0} ({1:N0} MB)" -f $out, ((Get-Item $out).Length / 1MB))
+exit 0      # o robocopy devolve 1 quando copiou arquivos: sem isto o GitHub Actions trata o pacote pronto como erro
